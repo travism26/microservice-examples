@@ -47,7 +47,7 @@ The rest of this section is the original finding.
 
 `JWT_KEY` is symmetric, so every service that can verify a token can also mint one. user and eventlogger can each create a valid session for any person. The user and eventlogger test suites already do it with `jwt.sign`.
 
-Two facts raise the impact. Tokens carry no expiry, because neither `jwt.sign` call sets `expiresIn`. The session cookie is unsigned (`signed: false` in each `app.ts`), so the JWT is its only protection.
+Two facts raise the impact. **Fixed:** tokens and the session cookie now expire after eight hours. At the tag, tokens carry no expiry, because neither `jwt.sign` call sets `expiresIn`. The session cookie is unsigned (`signed: false` in each `app.ts`), so the JWT is its only protection.
 
 The follow-up can decide whether auth should sign with a private key and share only the public key. eventlogger can drop the key, because it serves no route.
 
@@ -171,11 +171,12 @@ S1  auth/src/index.ts:10-11
 F8  auth/src/index.ts:14-15
 F2  auth/src/models/user.ts:8,23,32
 F8  auth/src/routes/__test__/current-user.test.ts:34
+F3  auth/src/routes/__test__/session-lifetime.test.ts:5
 F3  auth/src/routes/__test__/signin.test.ts:17,25,37,47,55
 F3  auth/src/routes/__test__/signout.test.ts:9
 F3  auth/src/routes/__test__/signup.test.ts:17,27,35,45,55,65
 F2  auth/src/services/password.ts:7,14
-S1  auth/src/services/session-token.ts:6
+S1  auth/src/services/session-token.ts:11
 S7  auth/src/test/setup.ts:42
 F8  auth/src/test/setup.ts:43
 F3  auth/src/test/setup.ts:73

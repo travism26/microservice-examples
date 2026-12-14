@@ -6,6 +6,7 @@ import { currentUserRouter } from './routes/current-user';
 import { signinRouter } from './routes/signin';
 import { signoutRouter } from './routes/signout';
 import { signupRouter } from './routes/signup';
+import { SESSION_LIFETIME_SECONDS } from './services/session-token';
 import { errorHandler, NotFoundError } from '@rickjms/microservices-common';
 
 // Import the metrics router
@@ -15,7 +16,11 @@ const app = express();
 app.set('trust proxy', true);
 app.use(json());
 app.use(
-  cookieSession({ signed: false, secure: false }) //process.env.NODE_ENV !== 'test'
+  cookieSession({
+    signed: false,
+    secure: false, //process.env.NODE_ENV !== 'test'
+    maxAge: SESSION_LIFETIME_SECONDS * 1000,
+  })
 );
 
 // Conditionally use the metrics router

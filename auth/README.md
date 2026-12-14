@@ -1,6 +1,6 @@
 # Auth service
 
-This is the authentication service. It is responsible for registering a user, logging in a user, logging out a user, refreshing a token, and verifying a token. The service signs a JWT with a private key (ES256). Other services verify the JWT with the public key, so they cannot create one.
+This is the authentication service. It is responsible for registering a user, logging in a user, logging out a user, refreshing a token, and verifying a token. The service signs a JWT with a private key (ES256). Other services verify the JWT with the public key, so they cannot create one. The token and its cookie expire eight hours after sign-in.
 
 ## Tech stack
 
