@@ -8,7 +8,7 @@ Some items were fixed after that tag. Their text starts with **Fixed** and keeps
 
 - **No workload authenticates to another with a static secret.** notifications used to send `USER_INTERNAL_API_KEY` (S8) to user. Istio now gives notifications an SVID, user accepts only that identity on port 3001, and the key is gone. The key was added on purpose, so that the migration had a live secret to retire. At `v1.0-handwritten` no such secret existed. The Kafka credential was defined and injected, but nothing checked it, and it is now deleted.
 - **The JWT signing key is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in. At `v1.0-handwritten`, three services shared the key `JWT_KEY`. Now only auth holds a signing key, `JWT_PRIVATE_KEY`.
-- **The rest of the migration adds identity to open links.** Mongo, Redis, Kafka, and the other HTTP links have no credential. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
+- **The rest of the migration adds identity to open links.** Redis accepts only the identity of user (N1). Mongo, Kafka, and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
 - **`notifications` to `user` is done. Convert `user` to `user-redis` next.** See the [first pair](#recommended-first-pair-notifications-to-user) and the [next pair](#next-pair-user-to-user-redis).
 
 ## How to rerun the check
@@ -92,11 +92,11 @@ Kong paths in this table are relative to `infra/kong_gateway(NOT_WORKING)/`.
 
 ## Unauthenticated links between workloads
 
-Each link below accepts any caller that can reach the port, except N13, which accepts only the identity of notifications. No NetworkPolicy exists in the repo.
+Each link below accepts any caller that can reach the port, except two. N1 accepts only the identity of user, and N13 accepts only the identity of notifications. No NetworkPolicy exists in the repo.
 
 | Link | Caller to receiver | Port | What crosses it | Evidence |
 |---|---|---|---|---|
-| N1 | user to user-redis | 6379 | Cached user records | `user/src/redis-client.ts:11-13`, `user/src/routes/index.ts:16,69`, `infra/k8s/user-redis-depl.yaml:16` |
+| N1 | user to user-redis | 6379 | Cached user records. **Fixed:** they cross over mTLS, and only the identity of user can connect. See [the results](#results-of-the-second-pair). | `user/src/redis-client.ts:11-13`, `user/src/routes/index.ts:16,69`, and the policies in `infra/k8s/user-redis-depl.yaml` |
 | N2 | prometheus to auth | 3000, `/metrics` | Process and login metrics | `infra/k8s/prometheus-depl.yaml:13-16`, `auth/src/routes/metrics.ts:34` |
 | N3 | auth to auth-mongo | 27017 | Accounts and password hashes | `infra/k8s/auth-depl.yaml:24-25`, `auth/src/index.ts:49` |
 | N4 | user to user-mongo | 27017 | User records | `infra/k8s/user-depl.yaml:24-25`, `user/src/index.ts:33` |
@@ -176,9 +176,11 @@ Keep this order. The policies protect the route until the last step.
 2. Revert the commit `Delete the API key between notifications and user`, and deploy. user and notifications are now at stage `disabled`.
 3. Delete the policies with `kubectl delete authorizationpolicy/user peerauthentication/user`. `kubectl apply` of older manifests does not delete them.
 
-## Next pair: user to user-redis
+## Second pair: user to user-redis
 
-The pair has no credential today. `new Redis({ host })` passes no password and no TLS, and the `redis` container sets no password.
+**Done** with Istio sidecars. The rest of this section is the plan that was followed, then the [results](#results-of-the-second-pair).
+
+At the start, the pair had no credential. `new Redis({ host })` passes no password and no TLS, and the `redis` container sets no password.
 
 Evidence for this pair:
 
@@ -207,14 +209,42 @@ Evidence for this pair:
 
 ### Results of the second pair
 
-Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and `redis:8.12.2`. Each cell is the answer to `redis-cli ping`, through the Service and straight to the pod IP.
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and `redis:8.12.2`. Each cell is the answer to `redis-cli ping` through `user-redis-srv`.
 
-| Caller | Before |
-|---|---|
-| Pod with no identity | `PONG` |
-| Pod with another identity | `PONG` |
+| Caller | Before | Stage `proxy` | Stage `allow only user` |
+|---|---|---|---|
+| user | allowed, plaintext | allowed, mTLS | allowed, mTLS |
+| Pod with no identity | `PONG` | `PONG` | connection closed |
+| Pod with another identity | `PONG` | `PONG` | connection closed |
 
 - Before the change, `CLIENT LIST` showed one client, an `ioredis` connection from the IP of the user pod.
+- At every stage, sign-up, sign-in, the notifications event, and the rules on port 3001 worked. The second `GET /api/user/:id` logged the cache hit.
+- **The port fails closed.** Redis listens on `127.0.0.1` only. With no proxy in the Redis pod, every caller was refused, including user. `GET /api/user/:id` then returned 400 after ioredis used its 20 retries, and user recovered without a restart when the proxy came back.
+- **The `AuthorizationPolicy` is the control that matters.** It refused both outside callers without the `PeerAuthentication`, because a plaintext caller has no identity to match. Without the `AuthorizationPolicy`, any pod with an identity got `PONG`.
+- **`CLIENT LIST` no longer identifies callers.** Redis sees only its own proxy, at `127.0.0.1`. Use `istio_tcp_connections_opened_total` from the Redis proxy, which names the identity of each caller. It lags the connection by a few seconds.
+- The proxy of Redis used about 30 MiB.
+
+### How to roll back the second pair
+
+This pair has no credential, so each rollback lets every pod read and write the cache again. Times are from the command to the first `PONG` for a pod with no identity. Each range covers three runs. `GET /api/user/:id` returned 200 throughout.
+
+- **To open the port, 0.2 to 0.3 seconds:** run `kubectl delete authorizationpolicy/user-redis peerauthentication/user-redis`. Redis keeps its proxy and its localhost address.
+- **To go back to stage `proxy`, 4.5 to 4.9 seconds:**
+  1. Revert the commit `Allow only user to reach its Redis, and refuse plaintext`.
+  2. Apply `infra/k8s/user-redis-depl.yaml` and wait for the rollout. If you delete the `Sidecar` first, nothing can reach the old Redis pod.
+  3. Run `kubectl delete sidecar/user-redis authorizationpolicy/user-redis peerauthentication/user-redis`. `kubectl apply` of older manifests does not delete them.
+
+The second rollback replaces the Redis pod, so it empties the cache.
+
+## Next pair: user to user-mongo
+
+This is link N4. It is the recommended next pair.
+
+- **It needs one new proxy.** user already has a proxy and an identity. The other Mongo links each need two.
+- **It repeats a proven method.** Mongo is plain TCP with one caller in the repo and its own port, as Redis was. `mongod --bind_ip 127.0.0.1` should make it fail closed. That is not tested yet.
+- **The data is worth protecting.** Mongo holds the records that the Redis cache copied. Today any pod can read or change them.
+
+**Decide first what happens to the data.** `user-mongo-depl.yaml` has no volume, so each rollout that replaces the pod erases every user record. On the test cluster, a restart of the Deployment took the count from 11 to 0. Accounts in auth-mongo survive, but their user records do not come back, because the sign-up events were already consumed. Add a volume first, or accept the loss on a development cluster.
 
 ### Why the other links come later
 
@@ -222,8 +252,8 @@ Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and `redis:8.12.2
 |---|---|
 | auth and user | They have no direct link. Each would convert its own link to Kafka. |
 | auth, user, eventlogger, or notifications to Kafka (N6 to N8, N14) | This is the most valuable target, because a forged event creates users. It is also the hardest. Five workloads share port 9092. Kafka's default principal comes from the certificate subject, and a SPIFFE ID is in the URI SAN. With Istio ambient mode, the NetworkPolicy that Strimzi generates may block port 15008. |
-| prometheus to auth (N2) | It has one caller and low impact. But `/metrics` shares port 3000 with sign-in traffic, so the rule must match a path. A mistake can block sign-in. It is a good pair after Redis. |
-| Mongo links (N3 to N5) | Each has one caller, like Redis. But a failure stops sign-in or loses writes. Convert them after Redis, with the same method. |
+| prometheus to auth (N2) | It has one caller and low impact. But `/metrics` shares port 3000 with sign-in traffic, so the rule must match a path. A mistake can block sign-in. It is a good pair after user-mongo. |
+| Mongo links (N3 to N5) | Each has one caller, like Redis. But a failure stops sign-in or loses writes, and a rollout erases the data, because no Mongo pod has a volume. Start with [user-mongo](#next-pair-user-to-user-mongo). |
 
 ### Decision: Istio with sidecars
 
