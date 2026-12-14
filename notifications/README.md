@@ -22,14 +22,14 @@ The service does not start unless all of these are set.
 | `USER_SERVICE_URL`      | Base URL of the internal port of the user service          |
 | `USER_INTERNAL_API_KEY` | Key for the internal route of the user service             |
 
-The pod also has an Istio proxy, which presents the identity `spiffe://cluster.local/ns/default/sa/notifications` to the user service. The service accepts the identity or the key.
+The pod also has an Istio proxy, which presents the identity `spiffe://cluster.local/ns/default/sa/notifications` to the user service. That service accepts only the identity, and ignores the key.
 
 Create the key with the command in [user/README.md](../user/README.md#create-the-key-for-the-internal-route).
 
 ## When the user service does not return a record
 
 - 404: the user service reads the same event and may not have saved the record yet. The service tries again after 1, 2, 4 and 8 seconds. If there is still no record, it logs the user ID and moves on to the next event.
-- Any other failure, such as a 401, a 5xx, a timeout or no connection: the service does not commit the event. Kafka delivers it again, and later events in the same partition wait until it succeeds.
+- Any other failure, such as a 403, a 5xx, a timeout or no connection: the service does not commit the event. Kafka delivers it again, and later events in the same partition wait until it succeeds.
 - An invalid event is logged and skipped.
 
 ## How to test

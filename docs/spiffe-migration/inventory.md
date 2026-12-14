@@ -36,7 +36,7 @@ Paths under `infra/k8s` are applied by `skaffold dev` (`skaffold.yaml:3-5`). Pat
 | S5 | `KAFKA_USER` and `KAFKA_PASSWORD` env blocks | Commented out: `auth-depl.yaml:32-41`, `eventlogger-depl.yaml:32-41`, `user-depl.yaml:34-43` | None. No code reads either variable. | Broker credential, commented out | **Fixed.** The blocks are deleted. The original verdict was conditional, as S2. | Check output |
 | S6 | Grafana `admin_user` and `admin_password` | `infra/k8s/grafana-depl.yaml:15-16`, in a ConfigMap and not in a Secret | **grafana** reads a mounted `grafana.ini` (`grafana-depl.yaml:46-48`). People sign in at NodePort 30008. | Admin UI login | **Fixed.** The login is now in Secret `grafana-admin-secret`, which you create by hand with the command in the README. Grafana reads it through `GF_SECURITY_ADMIN_USER` and `GF_SECURITY_ADMIN_PASSWORD`. Anonymous access, which was on (`:18-19`), is off. The verdict is unchanged: it stays a secret, because a person signs in and not a workload. | Check output |
 | S7 | `JWT_KEY` test value | `auth/src/test/setup.ts:37`, `user/src/test/setup.ts:30`, `eventlogger/src/test/setup.ts:35` | Jest suites only. The user and eventlogger suites sign their own tokens at `user/src/test/setup.ts:64` and `eventlogger/src/test/setup.ts:69`. | End-user authentication in tests | **Fixed.** The auth and user suites create a new key pair on each run, and eventlogger signs nothing. The original verdict was "stays a secret", as S1. | Check output |
-| S8 | `USER_INTERNAL_API_KEY` in Secret `user-internal-api-key` | Created by hand with the command in `user/README.md`. | **notifications** sends it in the `x-api-key` header (`notifications/src/user-client.ts`). **user** checks it on port 3001 (`user/src/middlewares/require-internal-caller.ts`). Both read it from `secretKeyRef`: `notifications-depl.yaml` and `user-depl.yaml`. No other workload reads it. | Service-to-service authentication. Live. | **Replaceable, stage `both`.** user accepts the key or the SVID of notifications. The key only proves which workload is calling, and that is what an SVID proves. | Check output. On a k3s test cluster, the right key returned 200, and a wrong key and no key returned 401. |
+| S8 | `USER_INTERNAL_API_KEY` in Secret `user-internal-api-key` | Created by hand with the command in `user/README.md`. | **notifications** sends it in the `x-api-key` header (`notifications/src/user-client.ts`). **user** checks it on port 3001 (`user/src/middlewares/require-internal-caller.ts`). Both read it from `secretKeyRef`: `notifications-depl.yaml` and `user-depl.yaml`. No other workload reads it. | Service-to-service authentication. Live. | **Replaceable, stage `disabled`.** The proxy of user refuses every caller except notifications, with or without the key. The key only proves which workload is calling, and that is what an SVID proves. | Check output. On a k3s test cluster, the right key returned 200, and a wrong key and no key returned 401. |
 
 ### What sharing `JWT_KEY` allows
 
@@ -92,7 +92,7 @@ Kong paths in this table are relative to `infra/kong_gateway(NOT_WORKING)/`.
 
 ## Unauthenticated links between workloads
 
-Each link below accepts any caller that can reach the port, except N13, which needs the API key S8 or the identity of notifications. No NetworkPolicy exists in the repo.
+Each link below accepts any caller that can reach the port, except N13, which accepts only the identity of notifications. No NetworkPolicy exists in the repo.
 
 | Link | Caller to receiver | Port | What crosses it | Evidence |
 |---|---|---|---|---|
@@ -238,8 +238,8 @@ F4  infra/traefik_NOTWORKING/NOT_WORKING/default-values.yaml:89,438,848,930,938,
 F5  infra/traefik_NOTWORKING/traefik-resources.yaml:96,129
 S8  notifications/README.md:23
 S8  notifications/src/index.ts:16-17,26
-S8  user/README.md:35
-F6  user/README.md:42,44
+S8  user/README.md:40
+F6  user/README.md:47,49
 F8  user/src/index.ts:10-11
 S8  user/src/index.ts:22-23
 S8  user/src/middlewares/require-internal-caller.ts:21

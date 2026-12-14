@@ -20,12 +20,17 @@ The service also listens on port 3001, on localhost only. The Istio proxy in the
 |-----------------------|--------|--------------------------------|
 | `/internal/users/:id` | GET    | Retrieve any user record by ID |
 
-The service accepts either of these, and logs which one a request used:
+Only the identity `spiffe://cluster.local/ns/default/sa/notifications` can call it. The proxy checks the certificate of the caller against the `AuthorizationPolicy` and `PeerAuthentication` in `infra/k8s/user-depl.yaml`:
 
-- The identity `spiffe://cluster.local/ns/default/sa/notifications`. The proxy reads it from the caller's certificate and puts it in the `x-forwarded-client-cert` header.
-- The key, in the `x-api-key` header.
+- A caller with no identity cannot connect.
+- A caller with another identity gets a 403, even with the right key.
+- An unknown ID gets a 404.
 
-Any other request gets a 401. An unknown ID gets a 404.
+To accept the key again, delete both policies. `kubectl apply` does not delete them.
+
+```bash
+kubectl delete authorizationpolicy/user peerauthentication/user
+```
 
 ## Create the key for the internal route
 
