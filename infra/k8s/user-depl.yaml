@@ -23,11 +23,11 @@ spec:
         - name: user
           image: travism26/microservice-user # Change this to your dockerhub username / image name
           env:
-            - name: JWT_KEY
+            - name: JWT_PUBLIC_KEY
               valueFrom:
-                secretKeyRef:
-                  name: jwt-secret
-                  key: JWT_KEY
+                configMapKeyRef:
+                  name: jwt-public-key
+                  key: JWT_PUBLIC_KEY
             - name: MONGO_URI
               value: 'mongodb://user-mongo-srv:27017/user'
             - name: KAFKA_CLIENT_ID

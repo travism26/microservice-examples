@@ -1,4 +1,5 @@
 import request from 'supertest';
+import jwt from 'jsonwebtoken';
 import { app } from '../../app';
 
 const createUser = async (email: String) => {
@@ -41,4 +42,14 @@ it('returns a 200 on fetching user', async () => {
     .expect(200);
 
   expect(response.body.email).toEqual('test@test.com');
+});
+
+it('returns a 401 for a token signed with a shared key', async () => {
+  const token = jwt.sign({ id: '1', email: 'test@test.com' }, 'old-shared-key');
+
+  await request(app)
+    .get('/api/user/1')
+    .set('Cookie', global.sessionCookie(token))
+    .send()
+    .expect(401);
 });

@@ -7,8 +7,12 @@ import { kafkaWrapper } from './kafka-wrapper';
 const start = async () => {
   console.log('Starting up...');
 
-  if (!process.env.JWT_KEY) {
-    throw new Error('JWT_KEY must be defined');
+  if (!process.env.JWT_PRIVATE_KEY) {
+    throw new Error('JWT_PRIVATE_KEY must be defined');
+  }
+
+  if (!process.env.JWT_PUBLIC_KEY) {
+    throw new Error('JWT_PUBLIC_KEY must be defined');
   }
 
   if (!process.env.MONGO_URI) {

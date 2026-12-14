@@ -23,11 +23,16 @@ spec:
         - name: auth
           image: travism26/microservice-auth # Change this to your dockerhub username / image name
           env:
-            - name: JWT_KEY
+            - name: JWT_PRIVATE_KEY # Only auth gets this key. It signs the session tokens.
               valueFrom:
                 secretKeyRef:
-                  name: jwt-secret
-                  key: JWT_KEY
+                  name: jwt-private-key
+                  key: JWT_PRIVATE_KEY
+            - name: JWT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: jwt-public-key
+                  key: JWT_PUBLIC_KEY
             - name: MONGO_URI
               value: 'mongodb://auth-mongo-srv:27017/auth'
             - name: KAFKA_BROKER

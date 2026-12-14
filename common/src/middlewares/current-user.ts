@@ -32,10 +32,10 @@ export const currentUser = (
   }
 
   try {
-    const payload = jwt.verify(
-      req.session.jwt,
-      process.env.JWT_KEY!
-    ) as UserPayload;
+    // auth signs with the private key, so this key can verify but not sign
+    const payload = jwt.verify(req.session.jwt, process.env.JWT_PUBLIC_KEY!, {
+      algorithms: ['ES256'],
+    }) as UserPayload;
 
     // we are going to modify the existing req object
     // by adding the currentUser property to it

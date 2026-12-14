@@ -7,7 +7,7 @@ Some items were fixed after that tag. Their text starts with **Fixed** and keeps
 ## Summary
 
 - **No workload in this repo authenticates to another workload with a static secret today.** At `v1.0-handwritten`, the Kafka credential was defined and injected, but nothing checked it. It is now deleted. Mongo, Redis, and the HTTP links have no credential.
-- **`JWT_KEY` signs end-user JWTs. It is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in.
+- **The JWT signing key is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in. At `v1.0-handwritten`, three services shared the key `JWT_KEY`. Now only auth holds a signing key, `JWT_PRIVATE_KEY`.
 - **The migration adds identity to open links.** It retires no live workload secret. The [unauthenticated links](#unauthenticated-links-between-workloads) are the real work list.
 - **Convert `user` to `user-redis` first.** See the [recommendation](#recommended-first-pair-user-to-user-redis).
 
@@ -29,15 +29,21 @@ Paths under `infra/k8s` are applied by `skaffold dev` (`skaffold.yaml:3-5`). Pat
 
 | ID | Name | Defined at | Consumers and how | Purpose | SPIFFE verdict | Evidence |
 |---|---|---|---|---|---|---|
-| S1 | `JWT_KEY` in Secret `jwt-secret` | Created by hand. The command and a sample value are at `README.md:45` and `auth/README.md:35`. | **auth** signs at `auth/src/routes/signin.ts:56-59` and `signup.ts:37-41`, and verifies in `current-user.ts:7`. **user** verifies through `currentUser` (`user/src/app.ts:24`). **eventlogger** requires it at startup (`eventlogger/src/index.ts:8`) and mounts `currentUser` (`app.ts:22`), but serves no route. All three read env `JWT_KEY` from `secretKeyRef`: `auth-depl.yaml:19-23`, `user-depl.yaml:19-23`, `eventlogger-depl.yaml:23-27`. | End-user authentication: JWT signing and verification | **Stays a secret.** It is a signing key, and R2 rules out signing keys. | Check output. `jwt.verify` reads `JWT_KEY` in the locked `@rickjms/microservices-common` builds 1.0.7, 1.0.11, and 1.0.12. |
+| S1 | `JWT_KEY` in Secret `jwt-secret` | Created by hand. The command and a sample value are at `README.md:45` and `auth/README.md:35`. | **auth** signs at `auth/src/routes/signin.ts:56-59` and `signup.ts:37-41`, and verifies in `current-user.ts:7`. **user** verifies through `currentUser` (`user/src/app.ts:24`). **eventlogger** requires it at startup (`eventlogger/src/index.ts:8`) and mounts `currentUser` (`app.ts:22`), but serves no route. All three read env `JWT_KEY` from `secretKeyRef`: `auth-depl.yaml:19-23`, `user-depl.yaml:19-23`, `eventlogger-depl.yaml:23-27`. | End-user authentication: JWT signing and verification | **Fixed: the shared key is gone.** auth signs with `JWT_PRIVATE_KEY` from Secret `jwt-private-key`, which no other workload reads. auth and user verify with `JWT_PUBLIC_KEY` from ConfigMap `jwt-public-key`. eventlogger has no key. The verdict is unchanged for the private key: it stays a secret. It is a signing key, and R2 rules out signing keys. | Check output. `jwt.verify` reads `JWT_KEY` in the locked `@rickjms/microservices-common` builds 1.0.7, 1.0.11, and 1.0.12. |
 | S2 | `my-kafka-user-secret`, inline copy | `infra/kafka/kafka-deployment.yaml:107-115` | **kafka-ui** reads it as `KAFKA_CLUSTERS_0_USERNAME` and `KAFKA_CLUSTERS_0_PASSWORD` (`infra/kafka/kafka-ui.yaml:30-41`). The value has no effect. See [Kafka credential](#the-kafka-credential-authenticates-nothing). | Broker credential, injected but not effective | **Fixed.** The Secret and the three kafka-ui variables are deleted. The original verdict was conditional. A broker can accept an SVID only after its certificate is mapped to a Kafka principal. See [why not Kafka first](#why-the-other-links-come-later). | Check output, Strimzi 0.43.0 and kafka-ui source |
 | S3 | `my-kafka-user-secret`, second copy with different values | `infra/kafka/kafka-resources/kafka-secrets.yaml:1-9`. Comments at lines 13 and 14 hold the plaintext. | None through the documented steps. `kubectl apply -f infra/kafka/` does not recurse into `kafka-resources/`. Applied by hand, it overwrites S2. | Broker credential, inactive duplicate | **Fixed.** The file is deleted. The original verdict was conditional, as S2. | Check output. The username and password values look swapped when compared with the comments. |
 | S4 | SCRAM password for `KafkaUser` `my-kafka-user` | `infra/kafka/kafka-deployment.yaml:69-105`, for the TLS listener at lines 15-20 | None. No client uses port 9093. | Broker credential, declared but never created | **Fixed.** The `KafkaUser` and the listener on port 9093 are deleted. The original verdict was conditional, as S2. | Check output and Strimzi 0.43.0 source |
 | S5 | `KAFKA_USER` and `KAFKA_PASSWORD` env blocks | Commented out: `auth-depl.yaml:32-41`, `eventlogger-depl.yaml:32-41`, `user-depl.yaml:34-43` | None. No code reads either variable. | Broker credential, commented out | **Fixed.** The blocks are deleted. The original verdict was conditional, as S2. | Check output |
 | S6 | Grafana `admin_user` and `admin_password` | `infra/k8s/grafana-depl.yaml:15-16`, in a ConfigMap and not in a Secret | **grafana** reads a mounted `grafana.ini` (`grafana-depl.yaml:46-48`). People sign in at NodePort 30008. | Admin UI login | **Fixed.** The login is now in Secret `grafana-admin-secret`, which you create by hand with the command in the README. Grafana reads it through `GF_SECURITY_ADMIN_USER` and `GF_SECURITY_ADMIN_PASSWORD`. Anonymous access, which was on (`:18-19`), is off. The verdict is unchanged: it stays a secret, because a person signs in and not a workload. | Check output |
-| S7 | `JWT_KEY` test value | `auth/src/test/setup.ts:37`, `user/src/test/setup.ts:30`, `eventlogger/src/test/setup.ts:35` | Jest suites only. The user and eventlogger suites sign their own tokens at `user/src/test/setup.ts:64` and `eventlogger/src/test/setup.ts:69`. | End-user authentication in tests | **Stays a secret**, as S1. It has no value outside tests. | Check output |
+| S7 | `JWT_KEY` test value | `auth/src/test/setup.ts:37`, `user/src/test/setup.ts:30`, `eventlogger/src/test/setup.ts:35` | Jest suites only. The user and eventlogger suites sign their own tokens at `user/src/test/setup.ts:64` and `eventlogger/src/test/setup.ts:69`. | End-user authentication in tests | **Fixed.** The auth and user suites create a new key pair on each run, and eventlogger signs nothing. The original verdict was "stays a secret", as S1. | Check output |
 
 ### What sharing `JWT_KEY` allows
+
+**Fixed.** auth signs with a P-256 private key (ES256), and the other services get only the public key. `currentUser` in `@rickjms/microservices-common` 2.0.0 accepts only ES256, so it rejects a token that someone signs with the old shared key or with the public key text. A cluster that ran the older manifests keeps the old Secret. Remove it by hand with `kubectl delete secret jwt-secret`.
+
+The library version is 2.0.0 and not 1.0.15 because the images ignore the lockfiles. A rebuild of `v1.0-handwritten` installs the newest 1.x version, and that code still needs `JWT_KEY`.
+
+The rest of this section is the original finding.
 
 `JWT_KEY` is symmetric, so every service that can verify a token can also mint one. user and eventlogger can each create a valid session for any person. The user and eventlogger test suites already do it with `jwt.sign`.
 
@@ -157,28 +163,29 @@ The issuer is not decided. Track 2 says to choose between Istio's built-in ident
 `--check` reads this block. It fails when a reference has no entry, or when an entry matches no reference.
 
 ```check-map
-S1  README.md:45
 S6  README.md:19,46
 F3  auth/README.md:28
-S1  auth/README.md:35
+S1  auth/README.md:40,45
+F8  auth/README.md:41
 S1  auth/src/index.ts:10-11
+F8  auth/src/index.ts:14-15
 F2  auth/src/models/user.ts:8,23,32
+F8  auth/src/routes/__test__/current-user.test.ts:34
 F3  auth/src/routes/__test__/signin.test.ts:17,25,37,47,55
 F3  auth/src/routes/__test__/signout.test.ts:9
 F3  auth/src/routes/__test__/signup.test.ts:17,27,35,45,55,65
-S1  auth/src/routes/signin.ts:58
-S1  auth/src/routes/signup.ts:40
 F2  auth/src/services/password.ts:7,14
-S7  auth/src/test/setup.ts:37
-F3  auth/src/test/setup.ts:67
-S1  common/src/middlewares/current-user.ts:37
-S1  eventlogger/src/index.ts:8-9
-S7  eventlogger/src/test/setup.ts:35,69
+S1  auth/src/services/session-token.ts:6
+S7  auth/src/test/setup.ts:42
+F8  auth/src/test/setup.ts:43
+F3  auth/src/test/setup.ts:73
+F8  common/src/middlewares/current-user.ts:36
+F8  common/test/current-user.test.js:20
 F1  infra/istio/injector-configmap.yaml:434,436,439,443,446,450,462,519,536,539,541,552,554,556,557,558,726,728,731,735,738,746,787,799,802,804,807,808,809,1065,1068,1072,1075,1083,1116,1120,1158,1170,1173,1175,1184,1185,1186,1418,1419,1425,1454,1461,1462,1463,1742,1744,1747,1751,1754,1762,1797,1806,1807,1808,1872,1934
-S1  infra/k8s/auth-depl.yaml:26,28-30
-S1  infra/k8s/eventlogger-depl.yaml:30,32-34
+S1  infra/k8s/auth-depl.yaml:26,28,30
+F8  infra/k8s/auth-depl.yaml:31,35
 S6  infra/k8s/grafana-depl.yaml:44,46-47,49,51-52
-S1  infra/k8s/user-depl.yaml:26,28-30
+F8  infra/k8s/user-depl.yaml:26,30
 U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:17
 U1  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:20-21
 U1  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-cp.yaml:10,17-18
@@ -191,8 +198,8 @@ U6  infra/traefik_NOTWORKING/NOT_WORKING/00-role.yaml:11
 F4  infra/traefik_NOTWORKING/NOT_WORKING/default-values.yaml:89,438,848,930,938,951,958
 F5  infra/traefik_NOTWORKING/traefik-resources.yaml:96,129
 F6  user/README.md:19,21
-S1  user/src/index.ts:9-10
-S7  user/src/test/setup.ts:30,64
+F8  user/src/index.ts:9-10
+F8  user/src/test/setup.ts:39
 ```
 
 ### False positives
@@ -206,5 +213,6 @@ S7  user/src/test/setup.ts:30,64
 | F5 | Traefik ServiceAccount token mount | A short-lived token that Kubernetes creates for the pod |
 | F6 | `DOCKER_USERNAME` | An account name in a `docker build` example, not a credential |
 | F7 | `secret/my-kafka-user-secret created` | **Fixed.** The line is deleted from the README. It was sample terminal output, and S2 covered the Secret. |
+| F8 | `JWT_PUBLIC_KEY` | The public half of S1. It verifies tokens and cannot sign them, so it is in a ConfigMap. |
 
 The issue's `rg` command finds three lines that the script does not list: `values-cp.yaml:29`, `default-values.yaml:950`, and `default-values.yaml:957`. All three are comments above lines that U4 and F4 cover.

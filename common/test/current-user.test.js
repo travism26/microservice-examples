@@ -1,16 +1,23 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { generateKeyPairSync } = require('node:crypto');
 const express = require('express');
 const cookieSession = require('cookie-session');
 const jwt = require('jsonwebtoken');
 const { currentUser, requireAuth, errorHandler } = require('../build');
 
 const user = { id: '1', email: 'test@test.com' };
-const KEY = 'test-key';
+const newKeyPair = () =>
+  generateKeyPairSync('ec', {
+    namedCurve: 'P-256',
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+const { publicKey, privateKey } = newKeyPair();
 let server;
 
 before(async () => {
-  process.env.JWT_KEY = KEY;
+  process.env.JWT_PUBLIC_KEY = publicKey;
   const app = express();
   app.use(cookieSession({ signed: false }), currentUser);
   app.get('/open', (req, res) => res.send({ email: req.currentUser?.email ?? null }));
@@ -28,7 +35,8 @@ const get = (path, token) => {
   });
 };
 
-const good = () => jwt.sign(user, KEY);
+const sign = (key, options) => jwt.sign(user, key, { algorithm: 'ES256', ...options });
+const good = () => sign(privateKey);
 const bad = {
   'no token': () => undefined,
   'a tampered token': () => {
@@ -36,8 +44,11 @@ const bad = {
     const payload = Buffer.from(JSON.stringify({ ...user, id: '2' })).toString('base64url');
     return [header, payload, signature].join('.');
   },
-  'a token signed with another key': () => jwt.sign(user, 'other-key'),
-  'an expired token': () => jwt.sign(user, KEY, { expiresIn: -1 }),
+  'a token signed with another private key': () => sign(newKeyPair().privateKey),
+  'a token signed with a shared key': () => jwt.sign(user, 'old-shared-key'),
+  'a token signed with the public key as a shared key': () => jwt.sign(user, publicKey, { algorithm: 'HS256' }),
+  'an unsigned token': () => jwt.sign(user, '', { algorithm: 'none' }),
+  'an expired token': () => sign(privateKey, { expiresIn: -1 }),
   'a value that is not a token': () => 'garbage',
 };
 

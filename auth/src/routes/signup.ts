@@ -1,12 +1,12 @@
 import express, { Request, Response } from 'express';
 import { body } from 'express-validator';
-import jwt from 'jsonwebtoken';
 
 import {
   validateRequest,
   BadRequestError,
 } from '@rickjms/microservices-common';
 import { User } from '../models/user';
+import { signSessionToken } from '../services/session-token';
 import { kafkaWrapper } from '../kafka-wrapper';
 import { SystemEventsPublisher } from '../events/systemEventsPublisher';
 
@@ -34,11 +34,7 @@ router.post(
     await user.save();
 
     // Generate JWT
-    const userJwt = jwt.sign(
-      { id: user.id, email: user.email },
-      // ! is used to tell TS that we have already checked for null
-      process.env.JWT_KEY!
-    );
+    const userJwt = signSessionToken(user);
 
     // Store it on session object
     req.session = {

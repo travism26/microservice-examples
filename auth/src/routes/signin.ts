@@ -1,8 +1,8 @@
 import express, { Request, Response } from 'express';
 import { body, validationResult } from 'express-validator';
-import jwt from 'jsonwebtoken';
 
 import { Password } from '../services/password';
+import { signSessionToken } from '../services/session-token';
 import { User } from '../models/user';
 import {
   validateRequest,
@@ -53,10 +53,7 @@ router.post(
       throw new BadRequestError('Invalid credentials');
     }
     // Generate JWT
-    const userJwt = jwt.sign(
-      { id: existingUser.id, email: existingUser.email },
-      process.env.JWT_KEY!
-    );
+    const userJwt = signSessionToken(existingUser);
 
     // Store it on session object
     req.session = {
