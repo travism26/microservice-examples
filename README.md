@@ -50,6 +50,13 @@ Now I will be looking into implementing some of the system designs that [bytebyt
      - `helm repo add strimzi https://strimzi.io/charts/`
      - `helm install my-kafka-operator strimzi/strimzi-kafka-operator --version 0.44.0`
      - Keep this version. Strimzi 0.45.0 removed Kafka 3.7.0, and 0.46.0 removed ZooKeeper. The manifests in `infra/kafka` use both.
+   - Install Istio
+     - `helm repo add istio https://blob.istio.io/istio-release/charts`
+     - `helm install istio-base istio/base --version 1.31.5 -n istio-system --create-namespace`
+     - `helm install istiod istio/istiod --version 1.31.5 -n istio-system --set resources.requests.memory=256Mi --set env.ENABLE_NATIVE_SIDECARS=true --wait`
+     - Istio 1.31 needs Kubernetes 1.32 to 1.37. On 1.33 or later, Strimzi 0.44.0 does not start until you run `kubectl set env deployment/strimzi-cluster-operator STRIMZI_KUBERNETES_VERSION="major=1,minor=33"` with your minor version ([Strimzi issue 11386](https://github.com/strimzi/strimzi-kafka-operator/issues/11386)).
+     - The first `--set` lowers the memory request from 2 GB, so that istiod fits on a laptop. The second starts the proxy before the app container.
+     - Only pods with the label `sidecar.istio.io/inject: 'true'` get a proxy and an identity.
 2. Edit hosts file to add the domain name
    - `sudo nano /etc/hosts`
    - Add the following line: `127.0.0.1 example-app.com`
