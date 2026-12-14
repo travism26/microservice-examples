@@ -2,14 +2,14 @@
 
 Read at `v1.0-handwritten` (`c6ca158`) for [issue #1](https://github.com/travism26/microservice-examples/issues/1). This document covers discovery. It follows step A of Track 2 in the [roadmap](https://github.com/travism26/harness-lab/blob/ea3ea2a8f300a1453ce48a949295f3933ac229a8/docs/research/secrets-to-svid-roadmap/roadmap.md) and the verdict rules in [R2](https://github.com/travism26/harness-lab/blob/ea3ea2a8f300a1453ce48a949295f3933ac229a8/docs/research/secrets-to-svid-roadmap/02-discovery-and-inventory.md).
 
-Some items were fixed after that tag. Their text starts with **Fixed** and keeps the original finding. Line numbers in the tables and the text refer to `v1.0-handwritten`. Line numbers in the [check map](#map-from-check-output-to-rows) refer to the current files.
+Some items were fixed after that tag. Their text starts with **Fixed** and keeps the original finding. Line numbers in the tables and the text refer to `v1.0-handwritten`. Line numbers in the [check map](#map-from-check-output-to-rows) refer to the current files. S8, N13 and N14 belong to the notifications service, which was added after `v1.1-hardened`. Their rows name current files without line numbers.
 
 ## Summary
 
-- **No workload in this repo authenticates to another workload with a static secret today.** At `v1.0-handwritten`, the Kafka credential was defined and injected, but nothing checked it. It is now deleted. Mongo, Redis, and the HTTP links have no credential.
+- **One workload authenticates to another with a static secret: notifications to user.** notifications sends `USER_INTERNAL_API_KEY` (S8) on every request to the internal route of user. The key was added on purpose, so that the migration has a live secret to retire. At `v1.0-handwritten` no such secret existed. The Kafka credential was defined and injected, but nothing checked it, and it is now deleted.
 - **The JWT signing key is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in. At `v1.0-handwritten`, three services shared the key `JWT_KEY`. Now only auth holds a signing key, `JWT_PRIVATE_KEY`.
-- **The migration adds identity to open links.** It retires no live workload secret. The [unauthenticated links](#unauthenticated-links-between-workloads) are the real work list.
-- **Convert `user` to `user-redis` first.** See the [recommendation](#recommended-first-pair-user-to-user-redis).
+- **The migration retires one secret and adds identity to open links.** Mongo, Redis, Kafka, and the other HTTP links have no credential. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
+- **Convert `notifications` to `user` first, then `user` to `user-redis`.** See the [first pair](#recommended-first-pair-notifications-to-user) and the [next pair](#next-pair-user-to-user-redis).
 
 ## How to rerun the check
 
@@ -36,6 +36,7 @@ Paths under `infra/k8s` are applied by `skaffold dev` (`skaffold.yaml:3-5`). Pat
 | S5 | `KAFKA_USER` and `KAFKA_PASSWORD` env blocks | Commented out: `auth-depl.yaml:32-41`, `eventlogger-depl.yaml:32-41`, `user-depl.yaml:34-43` | None. No code reads either variable. | Broker credential, commented out | **Fixed.** The blocks are deleted. The original verdict was conditional, as S2. | Check output |
 | S6 | Grafana `admin_user` and `admin_password` | `infra/k8s/grafana-depl.yaml:15-16`, in a ConfigMap and not in a Secret | **grafana** reads a mounted `grafana.ini` (`grafana-depl.yaml:46-48`). People sign in at NodePort 30008. | Admin UI login | **Fixed.** The login is now in Secret `grafana-admin-secret`, which you create by hand with the command in the README. Grafana reads it through `GF_SECURITY_ADMIN_USER` and `GF_SECURITY_ADMIN_PASSWORD`. Anonymous access, which was on (`:18-19`), is off. The verdict is unchanged: it stays a secret, because a person signs in and not a workload. | Check output |
 | S7 | `JWT_KEY` test value | `auth/src/test/setup.ts:37`, `user/src/test/setup.ts:30`, `eventlogger/src/test/setup.ts:35` | Jest suites only. The user and eventlogger suites sign their own tokens at `user/src/test/setup.ts:64` and `eventlogger/src/test/setup.ts:69`. | End-user authentication in tests | **Fixed.** The auth and user suites create a new key pair on each run, and eventlogger signs nothing. The original verdict was "stays a secret", as S1. | Check output |
+| S8 | `USER_INTERNAL_API_KEY` in Secret `user-internal-api-key` | Created by hand with the command in `user/README.md`. | **notifications** sends it in the `x-api-key` header (`notifications/src/user-client.ts`). **user** checks it on port 3001 (`user/src/middlewares/require-api-key.ts`). Both read it from `secretKeyRef`: `notifications-depl.yaml` and `user-depl.yaml`. No other workload reads it. | Service-to-service authentication. Live. | **Replaceable.** It only proves which workload is calling, and that is what an SVID proves. | Check output. On a k3s test cluster, the right key returned 200, and a wrong key and no key returned 401. |
 
 ### What sharing `JWT_KEY` allows
 
@@ -91,7 +92,7 @@ Kong paths in this table are relative to `infra/kong_gateway(NOT_WORKING)/`.
 
 ## Unauthenticated links between workloads
 
-Each link below accepts any caller that can reach the port. No NetworkPolicy exists in the repo.
+Each link below accepts any caller that can reach the port, except N13, which needs the API key S8. No NetworkPolicy exists in the repo.
 
 | Link | Caller to receiver | Port | What crosses it | Evidence |
 |---|---|---|---|---|
@@ -107,14 +108,49 @@ Each link below accepts any caller that can reach the port. No NetworkPolicy exi
 | N10 | kafka-ui to ZooKeeper, configured | 2181 | Nothing confirmed. The current kafka-ui source has no such property. | `infra/kafka/kafka-ui.yaml:28-29` |
 | N11 | ingress-nginx to auth, user, and client | 3000 | All browser traffic | `infra/k8s/ingress-srv.yaml:13-33` |
 | N12 | client to ingress-nginx, during server rendering | 80 | The browser's request headers, with the session cookie | `client/api/build-client.js:11-15`, `client/pages/_app.js:16` |
+| N13 | notifications to user | 3001, `/internal/users/:id` | User records, and the API key S8 in plaintext | `notifications/src/user-client.ts`, `user/src/internal-app.ts` |
+| N14 | notifications to Kafka, consumer | 9092 | `auth-service.USER_SIGNUP` | `notifications/src/events/consumers/user-created-listener.ts` |
 
-**auth, user, and eventlogger never call each other over HTTP.** None of them contains an HTTP client. auth reaches user and eventlogger only through Kafka.
+**N13 is the only direct HTTP call between services.** auth, user, and eventlogger never call each other. auth reaches user, eventlogger, and notifications only through Kafka.
+
+The ingress routes only to port 3000, so it cannot reach port 3001. A path rule alone would not be enough. On a k3s test cluster, ingress-nginx sent `/internal/users/..%2f..%2fapi%2fuser%2f<id>` to port 3000 of user, because it matches the decoded path and forwards the original one.
 
 user trusts any message on `auth-service.USER_SIGNUP`. Anyone who can reach port 9092 can create user records. A comment at `user/src/events/consumers/user-created-listener.ts:26-30` lists a check of the source service as future work.
 
+**One bad message on that topic also stops user.** This was seen on a k3s test cluster, and the code is the same at `v1.1-hardened`:
+
+- An event without an email fails validation in `onMessage`. Nothing awaits that handler, so the process exits. `ts-node-dev` keeps the container alive, so the pod shows `Running` but refuses connections until someone restarts it.
+- A message that is not JSON stops the Kafka consumer for good. The routes still answer, but no new user records are created. A restart does not help, because the consumer reads the same message again.
+
 NodePorts let people reach Grafana (30008), kafka-ui (30007), and Prometheus (30090). `infra/dev/auth-dev-srv.yaml` adds auth (31515) when it is applied by hand. These are not workload links.
 
-## Recommended first pair: user to user-redis
+## Recommended first pair: notifications to user
+
+The pair uses the static API key S8 today.
+
+Evidence for this pair:
+
+- **It holds the only live workload secret.** This pair can rehearse every stage: accept both, disable the key, and delete it.
+- **It has one caller and its own port.** Only notifications calls port 3001. Browser traffic and `/metrics` do not use it, and no kubelet probe does. You can require an identity on the whole port without a rule for each path.
+- **The data is worth protecting.** The route returns any user record by ID.
+- **A failure does not reach people.** Sign-up, sign-in, and the routes on port 3000 do not depend on it. When user refuses a request or is down, notifications does not commit the event, and Kafka delivers it again. On a k3s test cluster, a sign-up that arrived while user was down was handled after user came back.
+
+### How to tell that the first pair worked
+
+1. Before the change, sign up. notifications logs `Would send a welcome message to user <id>`. Call the route from another pod with the right key, a wrong key, and no key. Expect 200, 401, and 401.
+2. While user accepts both, log which method each request used, without the key. Wait until every request uses the SVID.
+3. Disable the key. Send the right key from a pod with no identity. It returns 200 today and must fail afterward.
+4. Repeat step 3 from a pod that has a valid but different identity. It must also fail.
+5. Delete the Secret, its two `secretKeyRef` entries, and the code that reads it. Sign up again and repeat the check in step 1. The check output must list no S8 reference.
+6. Roll back once, and write down the time that the rollback took.
+
+### Risks of the first pair
+
+- **A valid SVID is not permission.** The rule on port 3001 must name the identity of notifications, or any workload with an SVID can read every user record.
+- **notifications stops its queue on a refused request.** Later sign-ups in the same partition wait. Watch the lag of the group `notifications-user-created-group` during the change.
+- **The pair does not protect the event.** Anyone who can reach port 9092 can still make notifications read a record.
+
+## Next pair: user to user-redis
 
 The pair has no credential today. `new Redis({ host })` passes no password and no TLS, and the `redis` container sets no password.
 
@@ -137,7 +173,7 @@ Evidence for this pair:
 ### Risks
 
 - **Fixed: every app pod ran as the `default` ServiceAccount.** No active manifest set `serviceAccountName`. With Istio's built-in identity, all pods would have shared one SPIFFE ID, so step 4 could not fail. Each workload in `infra/k8s` now has its own ServiceAccount, named after its `app` label, and mounts no API token. kafka-ui in `infra/kafka` still runs as `default`.
-- **This pilot does not rehearse secret retirement.** With no secret, the pair skips the `both`, disabled, and deleted stages. No other active pair would rehearse them either.
+- **This pair does not rehearse secret retirement.** With no secret, the pair skips the `both`, disabled, and deleted stages. The first pair rehearses them.
 - **A refused connection breaks the route, not only the cache.** The handler awaits Redis with no fallback to Mongo. ioredis retries a command 20 times by default before it fails.
 - **Fixed: user needed a working Kafka before it connected to Mongo.** Both calls shared one `try` block (`user/src/index.ts:22-45`), and a failure left the service running without a database. auth, user, and eventlogger now exit when Mongo is unreachable at startup, so Kubernetes restarts the pod. user and eventlogger connect to Mongo first, and they also exit when Kafka is unreachable. Expect restarts, not errors on the route, if a policy blocks either link when the pod starts.
 - **Fixed: the README installed Strimzi without a version.** It now installs 0.44.0, the newest version that runs these manifests. Strimzi 0.45.0 removed Kafka 3.7.0, 0.46.0 removed ZooKeeper support, and 1.0.0 removed the `v1beta2` API ([changelog](https://github.com/strimzi/strimzi-kafka-operator/blob/main/CHANGELOG.md), [Kafka versions in 0.44.0](https://github.com/strimzi/strimzi-kafka-operator/blob/0.44.0/kafka-versions.yaml)). An earlier version of this document said "0.45 or earlier", which was wrong.
@@ -148,13 +184,13 @@ Evidence for this pair:
 | Pair | Why it is not first |
 |---|---|
 | auth and user | They have no direct link. Each would convert its own link to Kafka. |
-| auth, user, or eventlogger to Kafka (N6 to N8) | This is the most valuable target, because a forged event creates users. It is also the hardest. Four workloads share port 9092. Kafka's default principal comes from the certificate subject, and a SPIFFE ID is in the URI SAN. With Istio ambient mode, the NetworkPolicy that Strimzi generates may block port 15008. |
-| prometheus to auth (N2) | It has one caller and low impact. But `/metrics` shares port 3000 with sign-in traffic, so the rule must match a path. A mistake can block sign-in. It is a good second pair. |
+| auth, user, eventlogger, or notifications to Kafka (N6 to N8, N14) | This is the most valuable target, because a forged event creates users. It is also the hardest. Five workloads share port 9092. Kafka's default principal comes from the certificate subject, and a SPIFFE ID is in the URI SAN. With Istio ambient mode, the NetworkPolicy that Strimzi generates may block port 15008. |
+| prometheus to auth (N2) | It has one caller and low impact. But `/metrics` shares port 3000 with sign-in traffic, so the rule must match a path. A mistake can block sign-in. It is a good pair after Redis. |
 | Mongo links (N3 to N5) | Each has one caller, like Redis. But a failure stops sign-in or loses writes. Convert them after Redis, with the same method. |
 
 ### Open item
 
-The issuer is not decided. Track 2 says to choose between Istio's built-in identity and SPIRE before step B. Istio needs no code change for this pair. With SPIRE alone, ioredis and Redis must both load SVIDs.
+The issuer is not decided. Track 2 says to choose between Istio's built-in identity and SPIRE before step B. With Istio, the proxies present and check the identity, so the first pair needs code changes only to remove the key. With SPIRE alone, user must serve TLS on port 3001 with its SVID and check the SVID of the caller, and notifications must present one. For the next pair, Istio needs no code change. With SPIRE alone, ioredis and Redis must both load SVIDs.
 
 `infra/istio/` does not settle the question. It holds a gateway, a virtual service, and an exported Istio 1.23.0 injector template, and no documented command applies them.
 
@@ -163,7 +199,7 @@ The issuer is not decided. Track 2 says to choose between Istio's built-in ident
 `--check` reads this block. It fails when a reference has no entry, or when an entry matches no reference.
 
 ```check-map
-S6  README.md:19,46
+S6  README.md:19,47
 F3  auth/README.md:28
 S1  auth/README.md:40,45
 F8  auth/README.md:41
@@ -186,7 +222,9 @@ F1  infra/istio/injector-configmap.yaml:434,436,439,443,446,450,462,519,536,539,
 S1  infra/k8s/auth-depl.yaml:26,28,30
 F8  infra/k8s/auth-depl.yaml:31,35
 S6  infra/k8s/grafana-depl.yaml:44,46-47,49,51-52
+S8  infra/k8s/notifications-depl.yaml:34,36,38
 F8  infra/k8s/user-depl.yaml:26,30
+S8  infra/k8s/user-depl.yaml:41,43,45
 U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:17
 U1  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:20-21
 U1  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-cp.yaml:10,17-18
@@ -198,8 +236,14 @@ U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-dp.yaml:30
 U6  infra/traefik_NOTWORKING/NOT_WORKING/00-role.yaml:11
 F4  infra/traefik_NOTWORKING/NOT_WORKING/default-values.yaml:89,438,848,930,938,951,958
 F5  infra/traefik_NOTWORKING/traefik-resources.yaml:96,129
-F6  user/README.md:17,19
-F8  user/src/index.ts:9-10
+S8  notifications/README.md:23
+S8  notifications/src/index.ts:16-17,26
+S8  user/README.md:30
+F6  user/README.md:37,39
+F8  user/src/index.ts:10-11
+S8  user/src/index.ts:22-23
+S8  user/src/middlewares/require-api-key.ts:13
+S8  user/src/routes/__test__/internal.test.ts:11
 F8  user/src/test/setup.ts:39
 ```
 

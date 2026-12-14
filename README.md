@@ -43,6 +43,7 @@ Now I will be looking into implementing some of the system designs that [bytebyt
 1. Clone the repository
    - Create secrets for the service:
      - Create the key pair for the session tokens with the commands in [auth/README.md](auth/README.md#create-the-keys-for-the-session-tokens). auth and user do not start without it.
+     - Create the key for the internal route with the command in [user/README.md](user/README.md#create-the-key-for-the-internal-route). user and notifications do not start without it.
      - `kubectl create secret generic grafana-admin-secret --from-literal=admin-user=admin --from-literal=admin-password='<choose-a-password>'`
      - Replace `<choose-a-password>` with your own value. Grafana does not start without this secret.
    - Install the kafka operator

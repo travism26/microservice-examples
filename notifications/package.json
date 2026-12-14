@@ -1,0 +1,30 @@
+{
+    "name": "notifications",
+    "version": "1.0.0",
+    "description": "",
+    "main": "index.js",
+    "scripts": {
+        "start": "ts-node-dev --poll src/index.ts",
+        "test": "jest --watchAll --no-cache",
+        "test:ci": "jest"
+    },
+    "jest": {
+        "preset": "ts-jest",
+        "testEnvironment": "node"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "dependencies": {
+        "@rickjms/microservices-common": "^2.0.0",
+        "@types/node": "^20.8.10",
+        "kafkajs": "^2.2.4",
+        "ts-node-dev": "^2.0.0",
+        "typescript": "^5.2.2"
+    },
+    "devDependencies": {
+        "@types/jest": "^29.5.12",
+        "jest": "^29.7.0",
+        "ts-jest": "^29.1.2"
+    }
+}

@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: notifications
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notifications-depl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notifications
+  template:
+    metadata:
+      labels:
+        app: notifications
+    spec:
+      serviceAccountName: notifications
+      automountServiceAccountToken: false
+      containers:
+        - name: notifications
+          image: travism26/microservice-notifications # Change this to your dockerhub username / image name
+          env:
+            - name: KAFKA_CLIENT_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: KAFKA_BROKER
+              value: 'systems-kafka-cluster-kafka-bootstrap:9092' # Update with your broker address and port
+            - name: USER_SERVICE_URL
+              value: 'http://user-srv:3001'
+            - name: USER_INTERNAL_API_KEY # The user service checks this key
+              valueFrom:
+                secretKeyRef:
+                  name: user-internal-api-key
+                  key: USER_INTERNAL_API_KEY

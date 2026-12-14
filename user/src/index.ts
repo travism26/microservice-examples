@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { app } from './app';
+import { internalApp } from './internal-app';
 import { kafkaWrapper } from './kafka-wrapper';
 import { UserCreatedConsumer } from './events/consumers/user-created-listener';
 import { RedisClient } from './redis-client';
@@ -17,6 +18,9 @@ const start = async () => {
   }
   if (!process.env.KAFKA_CLIENT_ID) {
     throw new Error('KAFKA_CLIENT_ID must be defined');
+  }
+  if (!process.env.USER_INTERNAL_API_KEY) {
+    throw new Error('USER_INTERNAL_API_KEY must be defined');
   }
 
   // Connect before the consumer starts, or the first events are lost
@@ -44,6 +48,11 @@ const start = async () => {
 
   app.listen(3000, () => {
     console.log('Listening on port 3000, user service is running...');
+  });
+
+  // The ingress routes only to port 3000, so it cannot reach the internal route
+  internalApp.listen(3001, () => {
+    console.log('Listening on port 3001 for internal requests');
   });
 
   // Graceful shutdown
