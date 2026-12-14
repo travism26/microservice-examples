@@ -50,9 +50,9 @@ const start = async () => {
     console.log('Listening on port 3000, user service is running...');
   });
 
-  // The ingress routes only to port 3000, so it cannot reach the internal route
-  internalApp.listen(3001, () => {
-    console.log('Listening on port 3001 for internal requests');
+  // Only the Istio proxy in this pod can connect here
+  internalApp.listen(3001, '127.0.0.1', () => {
+    console.log('Listening on 127.0.0.1:3001 for internal requests');
   });
 
   // Graceful shutdown

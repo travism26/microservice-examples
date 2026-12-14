@@ -14,13 +14,18 @@ Here are some of the routes that I plan on implementing for the user service:
 
 # Internal route
 
-The service also listens on port 3001. The ingress does not route to that port, so only services in the cluster can reach it.
+The service also listens on port 3001, on localhost only. The Istio proxy in the pod receives the request and passes it on. The ingress does not route to that port, so only pods in the cluster can reach it.
 
-| Route                 | Method | Header               | Goal                      |
-|-----------------------|--------|----------------------|---------------------------|
-| `/internal/users/:id` | GET    | `x-api-key: <key>`   | Retrieve any user record by ID |
+| Route                 | Method | Goal                           |
+|-----------------------|--------|--------------------------------|
+| `/internal/users/:id` | GET    | Retrieve any user record by ID |
 
-Callers send the key in the `x-api-key` header. A missing or wrong key gets a 401. An unknown ID gets a 404.
+The service accepts either of these, and logs which one a request used:
+
+- The identity `spiffe://cluster.local/ns/default/sa/notifications`. The proxy reads it from the caller's certificate and puts it in the `x-forwarded-client-cert` header.
+- The key, in the `x-api-key` header.
+
+Any other request gets a 401. An unknown ID gets a 404.
 
 ## Create the key for the internal route
 

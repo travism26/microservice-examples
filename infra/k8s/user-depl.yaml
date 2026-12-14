@@ -16,6 +16,7 @@ spec:
     metadata:
       labels:
         app: user
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
       serviceAccountName: user
       automountServiceAccountToken: false
@@ -58,5 +59,23 @@ spec:
       targetPort: 3000
     - name: user-internal
       protocol: TCP
+      appProtocol: http
       port: 3001
       targetPort: 3001
+---
+# The app listens for internal requests on localhost only, so without the proxy
+# nothing can reach port 3001.
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: user
+spec:
+  workloadSelector:
+    labels:
+      app: user
+  ingress:
+    - port:
+        number: 3001
+        protocol: HTTP
+        name: http-internal
+      defaultEndpoint: 127.0.0.1:3001

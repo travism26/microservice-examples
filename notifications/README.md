@@ -22,6 +22,8 @@ The service does not start unless all of these are set.
 | `USER_SERVICE_URL`      | Base URL of the internal port of the user service          |
 | `USER_INTERNAL_API_KEY` | Key for the internal route of the user service             |
 
+The pod also has an Istio proxy, which presents the identity `spiffe://cluster.local/ns/default/sa/notifications` to the user service. The service accepts the identity or the key.
+
 Create the key with the command in [user/README.md](../user/README.md#create-the-key-for-the-internal-route).
 
 ## When the user service does not return a record
