@@ -34,7 +34,7 @@ Paths under `infra/k8s` are applied by `skaffold dev` (`skaffold.yaml:3-5`). Pat
 | S3 | `my-kafka-user-secret`, second copy with different values | `infra/kafka/kafka-resources/kafka-secrets.yaml:1-9`. Comments at lines 13 and 14 hold the plaintext. | None through the documented steps. `kubectl apply -f infra/kafka/` does not recurse into `kafka-resources/`. Applied by hand, it overwrites S2. | Broker credential, inactive duplicate | **Fixed.** The file is deleted. The original verdict was conditional, as S2. | Check output. The username and password values look swapped when compared with the comments. |
 | S4 | SCRAM password for `KafkaUser` `my-kafka-user` | `infra/kafka/kafka-deployment.yaml:69-105`, for the TLS listener at lines 15-20 | None. No client uses port 9093. | Broker credential, declared but never created | **Fixed.** The `KafkaUser` and the listener on port 9093 are deleted. The original verdict was conditional, as S2. | Check output and Strimzi 0.43.0 source |
 | S5 | `KAFKA_USER` and `KAFKA_PASSWORD` env blocks | Commented out: `auth-depl.yaml:32-41`, `eventlogger-depl.yaml:32-41`, `user-depl.yaml:34-43` | None. No code reads either variable. | Broker credential, commented out | **Fixed.** The blocks are deleted. The original verdict was conditional, as S2. | Check output |
-| S6 | Grafana `admin_user` and `admin_password` | `infra/k8s/grafana-depl.yaml:15-16`, in a ConfigMap and not in a Secret | **grafana** reads a mounted `grafana.ini` (`grafana-depl.yaml:46-48`). People sign in at NodePort 30008. | Admin UI login | **Stays a secret.** A person signs in, not a workload. Use single sign-on or a Secret. Anonymous access is also on (`:18-19`). | Check output |
+| S6 | Grafana `admin_user` and `admin_password` | `infra/k8s/grafana-depl.yaml:15-16`, in a ConfigMap and not in a Secret | **grafana** reads a mounted `grafana.ini` (`grafana-depl.yaml:46-48`). People sign in at NodePort 30008. | Admin UI login | **Fixed.** The login is now in Secret `grafana-admin-secret`, which you create by hand with the command in the README. Grafana reads it through `GF_SECURITY_ADMIN_USER` and `GF_SECURITY_ADMIN_PASSWORD`. Anonymous access, which was on (`:18-19`), is off. The verdict is unchanged: it stays a secret, because a person signs in and not a workload. | Check output |
 | S7 | `JWT_KEY` test value | `auth/src/test/setup.ts:37`, `user/src/test/setup.ts:30`, `eventlogger/src/test/setup.ts:35` | Jest suites only. The user and eventlogger suites sign their own tokens at `user/src/test/setup.ts:64` and `eventlogger/src/test/setup.ts:69`. | End-user authentication in tests | **Stays a secret**, as S1. It has no value outside tests. | Check output |
 
 ### What sharing `JWT_KEY` allows
@@ -158,6 +158,7 @@ The issuer is not decided. Track 2 says to choose between Istio's built-in ident
 
 ```check-map
 S1  README.md:45
+S6  README.md:19,46
 F3  auth/README.md:28
 S1  auth/README.md:35
 S1  auth/src/index.ts:10-11
@@ -176,7 +177,7 @@ S7  eventlogger/src/test/setup.ts:35,69
 F1  infra/istio/injector-configmap.yaml:434,436,439,443,446,450,462,519,536,539,541,552,554,556,557,558,726,728,731,735,738,746,787,799,802,804,807,808,809,1065,1068,1072,1075,1083,1116,1120,1158,1170,1173,1175,1184,1185,1186,1418,1419,1425,1454,1461,1462,1463,1742,1744,1747,1751,1754,1762,1797,1806,1807,1808,1872,1934
 S1  infra/k8s/auth-depl.yaml:26,28-30
 S1  infra/k8s/eventlogger-depl.yaml:30,32-34
-S6  infra/k8s/grafana-depl.yaml:20-21
+S6  infra/k8s/grafana-depl.yaml:44,46-47,49,51-52
 S1  infra/k8s/user-depl.yaml:26,28-30
 U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:17
 U1  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:20-21

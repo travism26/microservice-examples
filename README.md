@@ -16,7 +16,7 @@ I am planning on creating a nodejs project that will be a good starting point fo
 
 - [Kafka UI](http://localhost:30007/) This endpoint is only available when you run: `kubectl apply -f infra/kafka`. The deployment is in the kafka-ui.yaml file.
 - [Prometheus](http://localhost:30090/graph) This endpoint is only available when you run start the deployment `skaffold dev`. The deployment is in the `prometheus-depl.yaml` file.
-- [Grafana](http://localhost:30008/) This endpoint is only available when you run start the deployment `skaffold dev`. The deployment is in the `grafana-depl.yaml` file.
+- [Grafana](http://localhost:30008/) This endpoint is only available when you run start the deployment `skaffold dev`. The deployment is in the `grafana-depl.yaml` file. Sign in at `http://localhost:30008/3000/login` with the login from `grafana-admin-secret`.
 
 # Currently working on
 
@@ -43,6 +43,8 @@ Now I will be looking into implementing some of the system designs that [bytebyt
 1. Clone the repository
    - Create secrets for the service:
      - `kubectl create secret generic jwt-secret --from-literal=JWT_KEY=asdasd`
+     - `kubectl create secret generic grafana-admin-secret --from-literal=admin-user=admin --from-literal=admin-password='<choose-a-password>'`
+     - Replace `<choose-a-password>` with your own value. Grafana does not start without this secret.
    - Install the kafka operator
      - `helm repo add strimzi https://strimzi.io/charts/`
      - `helm install my-kafka-operator strimzi/strimzi-kafka-operator --version 0.44.0`

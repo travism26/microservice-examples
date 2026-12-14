@@ -16,13 +16,6 @@ data:
     root_url = %(protocol)s://%(domain)s:/%(http_port)s/
     serve_from_sub_path = true
 
-    [security]
-    admin_user = admin
-    admin_password = admin  # Change this for production!
-
-    [auth.anonymous]
-    enabled = true
-
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -47,6 +40,17 @@ spec:
           image: grafana/grafana:13.4.0
           ports:
             - containerPort: 3000
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-admin-secret
+                  key: admin-user
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-admin-secret
+                  key: admin-password
           volumeMounts:
             - name: grafana-storage
               mountPath: /var/lib/grafana
