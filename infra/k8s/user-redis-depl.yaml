@@ -16,6 +16,7 @@ spec:
     metadata:
       labels:
         app: user-redis
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
       serviceAccountName: user-redis
       automountServiceAccountToken: false
@@ -33,5 +34,6 @@ spec:
   ports:
     - name: user-redis-deployment
       protocol: TCP
+      appProtocol: tcp
       port: 6379
       targetPort: 6379
