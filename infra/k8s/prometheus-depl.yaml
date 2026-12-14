@@ -40,7 +40,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: prometheus
-          image: prom/prometheus:latest
+          image: prom/prometheus:v3.17.0
           args:
             - '--config.file=/etc/prometheus/prometheus.yml'
           ports:

@@ -45,7 +45,8 @@ Now I will be looking into implementing some of the system designs that [bytebyt
      - `kubectl create secret generic jwt-secret --from-literal=JWT_KEY=asdasd`
    - Install the kafka operator
      - `helm repo add strimzi https://strimzi.io/charts/`
-     - `helm install my-kafka-operator strimzi/strimzi-kafka-operator`
+     - `helm install my-kafka-operator strimzi/strimzi-kafka-operator --version 0.44.0`
+     - Keep this version. Strimzi 0.45.0 removed Kafka 3.7.0, and 0.46.0 removed ZooKeeper. The manifests in `infra/kafka` use both.
 2. Edit hosts file to add the domain name
    - `sudo nano /etc/hosts`
    - Add the following line: `127.0.0.1 example-app.com`

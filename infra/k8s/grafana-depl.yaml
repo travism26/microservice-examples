@@ -44,7 +44,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: grafana
-          image: grafana/grafana:latest
+          image: grafana/grafana:13.4.0
           ports:
             - containerPort: 3000
           volumeMounts:

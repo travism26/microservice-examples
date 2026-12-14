@@ -20,7 +20,7 @@ spec:
       serviceAccountName: user-redis
       automountServiceAccountToken: false
       containers:
-        - image: redis
+        - image: redis:8.12.2
           name: user-redis
 ---
 apiVersion: v1

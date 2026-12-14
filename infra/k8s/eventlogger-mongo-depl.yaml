@@ -20,7 +20,7 @@ spec:
       serviceAccountName: eventlogger-mongo
       automountServiceAccountToken: false
       containers:
-        - image: mongo
+        - image: mongo:7.0.50
           name: eventlogger-mongo
 ---
 apiVersion: v1

@@ -20,7 +20,7 @@ spec:
       serviceAccountName: user-mongo
       automountServiceAccountToken: false
       containers:
-        - image: mongo
+        - image: mongo:7.0.50
           name: user-mongo
 ---
 apiVersion: v1
