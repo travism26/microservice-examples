@@ -5,7 +5,6 @@ import { EachMessagePayload, Kafka } from 'kafkajs';
 import { UserClient } from '../../../user-client';
 import { UserCreatedConsumer } from '../user-created-listener';
 
-const apiKey = randomBytes(32).toString('hex');
 const userId = randomBytes(12).toString('hex');
 const email = 'test@test.com';
 const retryDelaysMs = [1, 1, 1];
@@ -50,10 +49,7 @@ const startConsumer = async () => {
   };
   const client = { consumer: () => kafkaConsumer } as unknown as Kafka;
   const { port } = server.address() as AddressInfo;
-  const userClient = new UserClient({
-    baseUrl: `http://127.0.0.1:${port}`,
-    apiKey,
-  });
+  const userClient = new UserClient(`http://127.0.0.1:${port}`);
   await new UserCreatedConsumer(client, userClient, retryDelaysMs).listen();
 
   const { eachMessage } = kafkaConsumer.run.mock.calls[0][0];
@@ -72,7 +68,7 @@ const startConsumer = async () => {
 
 const event = JSON.stringify({ userId, email });
 
-it('logs a welcome for the user without the email or the key', async () => {
+it('logs a welcome for the user without the email', async () => {
   statuses = [200];
   const { deliver } = await startConsumer();
 
@@ -81,11 +77,9 @@ it('logs a welcome for the user without the email or the key', async () => {
   expect(log).toHaveBeenCalledWith(welcome);
   expect(requests).toHaveLength(1);
   expect(requests[0].url).toEqual(`/internal/users/${userId}`);
-  expect(requests[0].headers['x-api-key']).toEqual(apiKey);
 
   const logged = JSON.stringify([...log.mock.calls, ...logError.mock.calls]);
   expect(logged).not.toContain(email);
-  expect(logged).not.toContain(apiKey);
 });
 
 it('retries until the user service has the record', async () => {
@@ -131,18 +125,6 @@ it('rejects with an error that kafkajs retries when the user service is unreacha
   // kafkajs does not retry a TypeError, which is what fetch throws
   expect(err.name).toEqual('Error');
   expect(err.message).toContain('ECONNREFUSED');
-});
-
-it('does not put a malformed key in the error', async () => {
-  const userClient = new UserClient({
-    baseUrl: 'http://127.0.0.1',
-    apiKey: `${apiKey}\n${apiKey}`,
-  });
-
-  const err = await userClient.findUser(userId).catch((err) => err);
-
-  expect(err).toBeInstanceOf(Error);
-  expect(err.stack).not.toContain(apiKey);
 });
 
 it.each([

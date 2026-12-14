@@ -20,11 +20,8 @@ The service does not start unless all of these are set.
 | `KAFKA_BROKER`          | Address of the Kafka broker                                |
 | `KAFKA_CLIENT_ID`       | Name of this client in Kafka. The manifest uses the pod name |
 | `USER_SERVICE_URL`      | Base URL of the internal port of the user service          |
-| `USER_INTERNAL_API_KEY` | Key for the internal route of the user service             |
 
-The pod also has an Istio proxy, which presents the identity `spiffe://cluster.local/ns/default/sa/notifications` to the user service. That service accepts only the identity, and ignores the key.
-
-Create the key with the command in [user/README.md](../user/README.md#create-the-key-for-the-internal-route).
+The pod also has an Istio proxy, which presents the identity `spiffe://cluster.local/ns/default/sa/notifications` to the user service. That service accepts no other caller. See [user/README.md](../user/README.md#internal-route).
 
 ## When the user service does not return a record
 

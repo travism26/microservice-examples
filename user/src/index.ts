@@ -19,9 +19,6 @@ const start = async () => {
   if (!process.env.KAFKA_CLIENT_ID) {
     throw new Error('KAFKA_CLIENT_ID must be defined');
   }
-  if (!process.env.USER_INTERNAL_API_KEY) {
-    throw new Error('USER_INTERNAL_API_KEY must be defined');
-  }
 
   // Connect before the consumer starts, or the first events are lost
   await mongoose.connect(process.env.MONGO_URI);

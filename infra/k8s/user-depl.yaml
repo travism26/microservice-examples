@@ -39,11 +39,6 @@ spec:
               value: 'systems-kafka-cluster-kafka-bootstrap:9092' # Update with your broker address and port
             - name: REDIS_HOST
               value: 'user-redis-srv'
-            - name: USER_INTERNAL_API_KEY # Callers of the internal route send this key
-              valueFrom:
-                secretKeyRef:
-                  name: user-internal-api-key
-                  key: USER_INTERNAL_API_KEY
 ---
 apiVersion: v1
 kind: Service

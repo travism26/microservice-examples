@@ -32,8 +32,3 @@ spec:
               value: 'systems-kafka-cluster-kafka-bootstrap:9092' # Update with your broker address and port
             - name: USER_SERVICE_URL
               value: 'http://user-srv:3001'
-            - name: USER_INTERNAL_API_KEY # The user service checks this key
-              valueFrom:
-                secretKeyRef:
-                  name: user-internal-api-key
-                  key: USER_INTERNAL_API_KEY

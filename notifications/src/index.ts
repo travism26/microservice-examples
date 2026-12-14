@@ -13,18 +13,12 @@ const start = async () => {
   if (!process.env.USER_SERVICE_URL) {
     throw new Error('USER_SERVICE_URL must be defined');
   }
-  if (!process.env.USER_INTERNAL_API_KEY) {
-    throw new Error('USER_INTERNAL_API_KEY must be defined');
-  }
 
   const kafka = new Kafka({
     clientId: process.env.KAFKA_CLIENT_ID,
     brokers: [process.env.KAFKA_BROKER],
   });
-  const userClient = new UserClient({
-    baseUrl: process.env.USER_SERVICE_URL,
-    apiKey: process.env.USER_INTERNAL_API_KEY,
-  });
+  const userClient = new UserClient(process.env.USER_SERVICE_URL);
   const userCreatedConsumer = new UserCreatedConsumer(kafka, userClient);
   await userCreatedConsumer.connect();
   await userCreatedConsumer.listen();

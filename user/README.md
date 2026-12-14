@@ -23,24 +23,12 @@ The service also listens on port 3001, on localhost only. The Istio proxy in the
 Only the identity `spiffe://cluster.local/ns/default/sa/notifications` can call it. The proxy checks the certificate of the caller against the `AuthorizationPolicy` and `PeerAuthentication` in `infra/k8s/user-depl.yaml`:
 
 - A caller with no identity cannot connect.
-- A caller with another identity gets a 403, even with the right key.
+- A caller with another identity gets a 403.
 - An unknown ID gets a 404.
 
-To accept the key again, delete both policies. `kubectl apply` does not delete them.
+The app does not check its caller. If you delete the `AuthorizationPolicy`, any pod with an identity can read every user record.
 
-```bash
-kubectl delete authorizationpolicy/user peerauthentication/user
-```
-
-## Create the key for the internal route
-
-Only user and notifications read the Secret `user-internal-api-key`.
-
-```bash
-kubectl create secret generic user-internal-api-key --from-literal=USER_INTERNAL_API_KEY='<choose-a-key>'
-```
-
-Replace `<choose-a-key>` with a long random value, for example from `openssl rand -hex 32`. Neither service starts without this Secret.
+Older versions used a static key. After user and notifications run without it, delete it with `kubectl delete secret user-internal-api-key`.
 
 # Build and push the Docker image
 - Build the Docker image
