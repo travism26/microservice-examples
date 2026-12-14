@@ -23,6 +23,7 @@ spec:
       containers:
         - image: redis:8.12.2
           name: user-redis
+          args: ['--bind', '127.0.0.1'] # Only the proxy in this pod can connect
 ---
 apiVersion: v1
 kind: Service
@@ -37,3 +38,49 @@ spec:
       appProtocol: tcp
       port: 6379
       targetPort: 6379
+---
+# Redis listens on localhost only, so without the proxy nothing can reach port 6379.
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: user-redis
+spec:
+  workloadSelector:
+    labels:
+      app: user-redis
+  ingress:
+    - port:
+        number: 6379
+        protocol: TCP
+        name: tcp-redis
+      defaultEndpoint: 127.0.0.1:6379
+---
+# Only user can reach Redis. The proxy closes the connection of any other caller.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: user-redis
+spec:
+  selector:
+    matchLabels:
+      app: user-redis
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ['cluster.local/ns/default/sa/user']
+      to:
+        - operation:
+            ports: ['6379']
+---
+# Redis refuses plaintext.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: user-redis
+spec:
+  selector:
+    matchLabels:
+      app: user-redis
+  mtls:
+    mode: STRICT
