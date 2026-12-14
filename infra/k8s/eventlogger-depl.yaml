@@ -1,3 +1,8 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eventlogger
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,6 +17,8 @@ spec:
       labels:
         app: eventlogger
     spec:
+      serviceAccountName: eventlogger
+      automountServiceAccountToken: false
       containers:
         - name: eventlogger
           image: travism26/microservice-eventlogger # Change this to your dockerhub username / image name

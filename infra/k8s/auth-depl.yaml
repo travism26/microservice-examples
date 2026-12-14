@@ -1,3 +1,8 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: auth
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,6 +17,8 @@ spec:
       labels:
         app: auth
     spec:
+      serviceAccountName: auth
+      automountServiceAccountToken: false
       containers:
         - name: auth
           image: travism26/microservice-auth # Change this to your dockerhub username / image name

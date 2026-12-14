@@ -1,3 +1,8 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eventlogger-mongo
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,6 +17,8 @@ spec:
       labels:
         app: eventlogger-mongo
     spec:
+      serviceAccountName: eventlogger-mongo
+      automountServiceAccountToken: false
       containers:
         - image: mongo
           name: eventlogger-mongo

@@ -1,6 +1,8 @@
 # Static secret inventory before the SPIFFE migration
 
-Read at `v1.0-handwritten` (`c6ca158`) for [issue #1](https://github.com/travism26/microservice-examples/issues/1). This document covers discovery only. It follows step A of Track 2 in the [roadmap](https://github.com/travism26/harness-lab/blob/ea3ea2a8f300a1453ce48a949295f3933ac229a8/docs/research/secrets-to-svid-roadmap/roadmap.md) and the verdict rules in [R2](https://github.com/travism26/harness-lab/blob/ea3ea2a8f300a1453ce48a949295f3933ac229a8/docs/research/secrets-to-svid-roadmap/02-discovery-and-inventory.md).
+Read at `v1.0-handwritten` (`c6ca158`) for [issue #1](https://github.com/travism26/microservice-examples/issues/1). This document covers discovery. It follows step A of Track 2 in the [roadmap](https://github.com/travism26/harness-lab/blob/ea3ea2a8f300a1453ce48a949295f3933ac229a8/docs/research/secrets-to-svid-roadmap/roadmap.md) and the verdict rules in [R2](https://github.com/travism26/harness-lab/blob/ea3ea2a8f300a1453ce48a949295f3933ac229a8/docs/research/secrets-to-svid-roadmap/02-discovery-and-inventory.md).
+
+Some items were fixed after that tag. Their text starts with **Fixed** and keeps the original finding. Line numbers in the tables and the text refer to `v1.0-handwritten`. Line numbers in the [check map](#map-from-check-output-to-rows) refer to the current files.
 
 ## Summary
 
@@ -119,7 +121,7 @@ Evidence for this pair:
 
 ### Risks
 
-- **Every app pod runs as the `default` ServiceAccount.** No active manifest sets `serviceAccountName`. With Istio's built-in identity, all pods would share one SPIFFE ID, so step 4 could not fail. Give user and user-redis their own ServiceAccounts first. Track 2 step A requires the same.
+- **Fixed: every app pod ran as the `default` ServiceAccount.** No active manifest set `serviceAccountName`. With Istio's built-in identity, all pods would have shared one SPIFFE ID, so step 4 could not fail. Each workload in `infra/k8s` now has its own ServiceAccount, named after its `app` label, and mounts no API token. kafka-ui in `infra/kafka` still runs as `default`.
 - **This pilot does not rehearse secret retirement.** With no secret, the pair skips the `both`, disabled, and deleted stages. No other active pair would rehearse them either.
 - **A refused connection breaks the route, not only the cache.** The handler awaits Redis with no fallback to Mongo. ioredis retries a command 20 times by default before it fails.
 - **user needs a working Kafka before it connects to Mongo.** Both calls share one `try` block (`user/src/index.ts:22-45`). The README installs Strimzi without a version. Strimzi 0.46.0 removed ZooKeeper support, and 1.0.0 removed the `v1beta2` API that these manifests use ([changelog](https://github.com/strimzi/strimzi-kafka-operator/blob/main/CHANGELOG.md)). Install version 0.45 or earlier for the pilot.
@@ -163,13 +165,13 @@ S1  common/src/middlewares/current-user.ts:37
 S1  eventlogger/src/index.ts:8-9
 S7  eventlogger/src/test/setup.ts:35,69
 F1  infra/istio/injector-configmap.yaml:434,436,439,443,446,450,462,519,536,539,541,552,554,556,557,558,726,728,731,735,738,746,787,799,802,804,807,808,809,1065,1068,1072,1075,1083,1116,1120,1158,1170,1173,1175,1184,1185,1186,1418,1419,1425,1454,1461,1462,1463,1742,1744,1747,1751,1754,1762,1797,1806,1807,1808,1872,1934
-S1  infra/k8s/auth-depl.yaml:19,21-23
-S5  infra/k8s/auth-depl.yaml:32,34-37,39-41
-S1  infra/k8s/eventlogger-depl.yaml:23,25-27
-S5  infra/k8s/eventlogger-depl.yaml:32,34-37,39-41
-S6  infra/k8s/grafana-depl.yaml:15-16
-S1  infra/k8s/user-depl.yaml:19,21-23
-S5  infra/k8s/user-depl.yaml:34,36-39,41-43
+S1  infra/k8s/auth-depl.yaml:26,28-30
+S5  infra/k8s/auth-depl.yaml:39,41-44,46-48
+S1  infra/k8s/eventlogger-depl.yaml:30,32-34
+S5  infra/k8s/eventlogger-depl.yaml:39,41-44,46-48
+S6  infra/k8s/grafana-depl.yaml:20-21
+S1  infra/k8s/user-depl.yaml:26,28-30
+S5  infra/k8s/user-depl.yaml:41,43-46,48-50
 S4  infra/kafka/kafka-deployment.yaml:20,78
 S2  infra/kafka/kafka-deployment.yaml:108,110,114-115
 S3  infra/kafka/kafka-resources/kafka-secrets.yaml:2,4,8-9,13-14
