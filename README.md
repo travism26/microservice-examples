@@ -70,8 +70,6 @@ strimzi-cluster-operator-97fd6b494-76kxf   1/1     Running   6 (20m ago)   2d
 k apply -f infra/kafka/kafka-deployment.yaml
 kafka.kafka.strimzi.io/systems-kafka-cluster created
 configmap/kafka-metrics created
-kafkauser.kafka.strimzi.io/my-kafka-user created
-secret/my-kafka-user-secret created
 ```
 
 ### Now you should see the kafka pods running

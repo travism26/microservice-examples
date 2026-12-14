@@ -6,7 +6,7 @@ Some items were fixed after that tag. Their text starts with **Fixed** and keeps
 
 ## Summary
 
-- **No workload in this repo authenticates to another workload with a static secret today.** The Kafka credential is defined and injected, but nothing checks it. Mongo, Redis, and the HTTP links have no credential.
+- **No workload in this repo authenticates to another workload with a static secret today.** At `v1.0-handwritten`, the Kafka credential was defined and injected, but nothing checked it. It is now deleted. Mongo, Redis, and the HTTP links have no credential.
 - **`JWT_KEY` signs end-user JWTs. It is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in.
 - **The migration adds identity to open links.** It retires no live workload secret. The [unauthenticated links](#unauthenticated-links-between-workloads) are the real work list.
 - **Convert `user` to `user-redis` first.** See the [recommendation](#recommended-first-pair-user-to-user-redis).
@@ -30,10 +30,10 @@ Paths under `infra/k8s` are applied by `skaffold dev` (`skaffold.yaml:3-5`). Pat
 | ID | Name | Defined at | Consumers and how | Purpose | SPIFFE verdict | Evidence |
 |---|---|---|---|---|---|---|
 | S1 | `JWT_KEY` in Secret `jwt-secret` | Created by hand. The command and a sample value are at `README.md:45` and `auth/README.md:35`. | **auth** signs at `auth/src/routes/signin.ts:56-59` and `signup.ts:37-41`, and verifies in `current-user.ts:7`. **user** verifies through `currentUser` (`user/src/app.ts:24`). **eventlogger** requires it at startup (`eventlogger/src/index.ts:8`) and mounts `currentUser` (`app.ts:22`), but serves no route. All three read env `JWT_KEY` from `secretKeyRef`: `auth-depl.yaml:19-23`, `user-depl.yaml:19-23`, `eventlogger-depl.yaml:23-27`. | End-user authentication: JWT signing and verification | **Stays a secret.** It is a signing key, and R2 rules out signing keys. | Check output. `jwt.verify` reads `JWT_KEY` in the locked `@rickjms/microservices-common` builds 1.0.7, 1.0.11, and 1.0.12. |
-| S2 | `my-kafka-user-secret`, inline copy | `infra/kafka/kafka-deployment.yaml:107-115` | **kafka-ui** reads it as `KAFKA_CLUSTERS_0_USERNAME` and `KAFKA_CLUSTERS_0_PASSWORD` (`infra/kafka/kafka-ui.yaml:30-41`). The value has no effect. See [Kafka credential](#the-kafka-credential-authenticates-nothing). | Broker credential, injected but not effective | **Conditional.** A broker can accept an SVID only after its certificate is mapped to a Kafka principal. See [why not Kafka first](#why-the-other-links-come-later). | Check output, Strimzi 0.43.0 and kafka-ui source |
-| S3 | `my-kafka-user-secret`, second copy with different values | `infra/kafka/kafka-resources/kafka-secrets.yaml:1-9`. Comments at lines 13 and 14 hold the plaintext. | None through the documented steps. `kubectl apply -f infra/kafka/` does not recurse into `kafka-resources/`. Applied by hand, it overwrites S2. | Broker credential, inactive duplicate | **Conditional**, as S2. Delete this copy instead of migrating it. | Check output. The username and password values look swapped when compared with the comments. |
-| S4 | SCRAM password for `KafkaUser` `my-kafka-user` | `infra/kafka/kafka-deployment.yaml:69-105`, for the TLS listener at lines 15-20 | None. No client uses port 9093. | Broker credential, declared but never created | **Conditional**, as S2. | Check output and Strimzi 0.43.0 source |
-| S5 | `KAFKA_USER` and `KAFKA_PASSWORD` env blocks | Commented out: `auth-depl.yaml:32-41`, `eventlogger-depl.yaml:32-41`, `user-depl.yaml:34-43` | None. No code reads either variable. | Broker credential, commented out | **Conditional**, as S2. Delete these blocks instead of migrating them. | Check output |
+| S2 | `my-kafka-user-secret`, inline copy | `infra/kafka/kafka-deployment.yaml:107-115` | **kafka-ui** reads it as `KAFKA_CLUSTERS_0_USERNAME` and `KAFKA_CLUSTERS_0_PASSWORD` (`infra/kafka/kafka-ui.yaml:30-41`). The value has no effect. See [Kafka credential](#the-kafka-credential-authenticates-nothing). | Broker credential, injected but not effective | **Fixed.** The Secret and the three kafka-ui variables are deleted. The original verdict was conditional. A broker can accept an SVID only after its certificate is mapped to a Kafka principal. See [why not Kafka first](#why-the-other-links-come-later). | Check output, Strimzi 0.43.0 and kafka-ui source |
+| S3 | `my-kafka-user-secret`, second copy with different values | `infra/kafka/kafka-resources/kafka-secrets.yaml:1-9`. Comments at lines 13 and 14 hold the plaintext. | None through the documented steps. `kubectl apply -f infra/kafka/` does not recurse into `kafka-resources/`. Applied by hand, it overwrites S2. | Broker credential, inactive duplicate | **Fixed.** The file is deleted. The original verdict was conditional, as S2. | Check output. The username and password values look swapped when compared with the comments. |
+| S4 | SCRAM password for `KafkaUser` `my-kafka-user` | `infra/kafka/kafka-deployment.yaml:69-105`, for the TLS listener at lines 15-20 | None. No client uses port 9093. | Broker credential, declared but never created | **Fixed.** The `KafkaUser` and the listener on port 9093 are deleted. The original verdict was conditional, as S2. | Check output and Strimzi 0.43.0 source |
+| S5 | `KAFKA_USER` and `KAFKA_PASSWORD` env blocks | Commented out: `auth-depl.yaml:32-41`, `eventlogger-depl.yaml:32-41`, `user-depl.yaml:34-43` | None. No code reads either variable. | Broker credential, commented out | **Fixed.** The blocks are deleted. The original verdict was conditional, as S2. | Check output |
 | S6 | Grafana `admin_user` and `admin_password` | `infra/k8s/grafana-depl.yaml:15-16`, in a ConfigMap and not in a Secret | **grafana** reads a mounted `grafana.ini` (`grafana-depl.yaml:46-48`). People sign in at NodePort 30008. | Admin UI login | **Stays a secret.** A person signs in, not a workload. Use single sign-on or a Secret. Anonymous access is also on (`:18-19`). | Check output |
 | S7 | `JWT_KEY` test value | `auth/src/test/setup.ts:37`, `user/src/test/setup.ts:30`, `eventlogger/src/test/setup.ts:35` | Jest suites only. The user and eventlogger suites sign their own tokens at `user/src/test/setup.ts:64` and `eventlogger/src/test/setup.ts:69`. | End-user authentication in tests | **Stays a secret**, as S1. It has no value outside tests. | Check output |
 
@@ -47,6 +47,15 @@ The follow-up can decide whether auth should sign with a private key and share o
 
 ### The Kafka credential authenticates nothing
 
+**Fixed.** S2 to S5 are deleted, and only the plaintext listener on port 9092 remains. `kubectl apply` does not delete old objects, so a cluster that ran the older manifests keeps them. Remove them by hand:
+
+```sh
+kubectl delete kafkauser my-kafka-user
+kubectl delete secret my-kafka-user-secret
+```
+
+The rest of this section is the original finding.
+
 The issue lists `my-kafka-user-secret` as the credential of SCRAM user `my-kafka-user`. The manifests do not connect the two:
 
 1. Strimzi writes a generated password to a Secret with the same name as the `KafkaUser`, here `my-kafka-user`. It uses your own password only when the `KafkaUser` references a Secret ([Strimzi 0.43.0 client authentication](https://github.com/strimzi/strimzi-kafka-operator/blob/0.43.0/documentation/modules/security/con-securing-client-authentication.adoc)). This `KafkaUser` has no such reference.
@@ -56,7 +65,7 @@ The issue lists `my-kafka-user-secret` as the credential of SCRAM user `my-kafka
 
 The ACLs would not fit the code either. They name `systems-topic` and `systems-group`. The code uses `system-events`, `auth-service.USER_SIGNUP`, `system-events-group`, and `user-created-consumer-group`.
 
-These points come from source code and manifests. No cluster was running to confirm them.
+These points come from source code and manifests. Point 2 was later confirmed on a test cluster with Strimzi 0.44.0. The operator set the `KafkaUser` to `NotReady` with the message `Simple authorization ACL rules are configured but not supported in the Kafka cluster configuration`, and it created no `my-kafka-user` Secret.
 
 ## Unused, historical, and local credentials
 
@@ -147,7 +156,6 @@ The issuer is not decided. Track 2 says to choose between Istio's built-in ident
 `--check` reads this block. It fails when a reference has no entry, or when an entry matches no reference.
 
 ```check-map
-F7  README.md:74
 S1  README.md:45
 F3  auth/README.md:28
 S1  auth/README.md:35
@@ -166,16 +174,9 @@ S1  eventlogger/src/index.ts:8-9
 S7  eventlogger/src/test/setup.ts:35,69
 F1  infra/istio/injector-configmap.yaml:434,436,439,443,446,450,462,519,536,539,541,552,554,556,557,558,726,728,731,735,738,746,787,799,802,804,807,808,809,1065,1068,1072,1075,1083,1116,1120,1158,1170,1173,1175,1184,1185,1186,1418,1419,1425,1454,1461,1462,1463,1742,1744,1747,1751,1754,1762,1797,1806,1807,1808,1872,1934
 S1  infra/k8s/auth-depl.yaml:26,28-30
-S5  infra/k8s/auth-depl.yaml:39,41-44,46-48
 S1  infra/k8s/eventlogger-depl.yaml:30,32-34
-S5  infra/k8s/eventlogger-depl.yaml:39,41-44,46-48
 S6  infra/k8s/grafana-depl.yaml:20-21
 S1  infra/k8s/user-depl.yaml:26,28-30
-S5  infra/k8s/user-depl.yaml:41,43-46,48-50
-S4  infra/kafka/kafka-deployment.yaml:20,78
-S2  infra/kafka/kafka-deployment.yaml:108,110,114-115
-S3  infra/kafka/kafka-resources/kafka-secrets.yaml:2,4,8-9,13-14
-S2  infra/kafka/kafka-ui.yaml:31-32,34-37,39-41
 U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:17
 U1  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:20-21
 U1  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-cp.yaml:10,17-18
@@ -202,6 +203,6 @@ S7  user/src/test/setup.ts:30,64
 | F4 | Traefik chart defaults | Empty or commented-out fields from the vendor's `values.yaml` |
 | F5 | Traefik ServiceAccount token mount | A short-lived token that Kubernetes creates for the pod |
 | F6 | `DOCKER_USERNAME` | An account name in a `docker build` example, not a credential |
-| F7 | `secret/my-kafka-user-secret created` | Sample terminal output. S2 covers the Secret. |
+| F7 | `secret/my-kafka-user-secret created` | **Fixed.** The line is deleted from the README. It was sample terminal output, and S2 covered the Secret. |
 
 The issue's `rg` command finds three lines that the script does not list: `values-cp.yaml:29`, `default-values.yaml:950`, and `default-values.yaml:957`. All three are comments above lines that U4 and F4 cover.

@@ -36,16 +36,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            # - name: KAFKA_USER
-            #   valueFrom:
-            #     secretKeyRef:
-            #       name: my-kafka-user-secret # Updated to match your secret name
-            #       key: username
-            # - name: KAFKA_PASSWORD
-            #   valueFrom:
-            #     secretKeyRef:
-            #       name: my-kafka-user-secret # Updated to match your secret name
-            #       key: password
 ---
 apiVersion: v1
 kind: Service
