@@ -198,7 +198,7 @@ U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-dp.yaml:30
 U6  infra/traefik_NOTWORKING/NOT_WORKING/00-role.yaml:11
 F4  infra/traefik_NOTWORKING/NOT_WORKING/default-values.yaml:89,438,848,930,938,951,958
 F5  infra/traefik_NOTWORKING/traefik-resources.yaml:96,129
-F6  user/README.md:19,21
+F6  user/README.md:18,20
 F8  user/src/index.ts:9-10
 F8  user/src/test/setup.ts:39
 ```
