@@ -49,12 +49,8 @@ const start = async () => {
     );
   }
 
-  try {
-    await mongoose.connect(process.env.MONGO_URI);
-    console.log('Connected to MongoDB');
-  } catch (err) {
-    console.error('Error connecting to MongoDB:', err);
-  }
+  await mongoose.connect(process.env.MONGO_URI);
+  console.log('Connected to MongoDB');
 
   // const shutdown = async () => {
   //   console.log('Shutting down...');
@@ -73,4 +69,9 @@ const start = async () => {
   });
 };
 
-start();
+start().catch((err) => {
+  // ts-node-dev keeps running after an uncaught error, so exit explicitly.
+  // Kubernetes then restarts the pod.
+  console.error('Error starting up:', err);
+  process.exit(1);
+});

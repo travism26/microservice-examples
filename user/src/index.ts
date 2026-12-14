@@ -19,30 +19,29 @@ const start = async () => {
     throw new Error('KAFKA_CLIENT_ID must be defined');
   }
 
-  try {
-    const clientId = process.env.KAFKA_CLIENT_ID || 'user';
-    await kafkaWrapper.initialize([process.env.KAFKA_BROKER], clientId);
-    await kafkaWrapper.addConsumer(
-      'user-created-consumer',
-      new UserCreatedConsumer(kafkaWrapper.getClient())
-    );
-    const userCreatedConsumer = kafkaWrapper.getConsumer(
-      'user-created-consumer'
-    ) as UserCreatedConsumer;
-    await userCreatedConsumer.listen();
-    await mongoose.connect(process.env.MONGO_URI);
-    console.log('Connected to MongoDB');
+  // Connect before the consumer starts, or the first events are lost
+  await mongoose.connect(process.env.MONGO_URI);
+  console.log('Connected to MongoDB');
 
-    // Initialize Redis if REDIS_HOST is defined
-    if (process.env.REDIS_HOST) {
-      RedisClient.getInstance();
-      console.log('Connected to Redis');
-    } else {
-      console.warn('REDIS_HOST is not defined, not using Redis cache');
-    }
-  } catch (err) {
-    console.error('Error starting up:', err);
+  const clientId = process.env.KAFKA_CLIENT_ID || 'user';
+  await kafkaWrapper.initialize([process.env.KAFKA_BROKER], clientId);
+  await kafkaWrapper.addConsumer(
+    'user-created-consumer',
+    new UserCreatedConsumer(kafkaWrapper.getClient())
+  );
+  const userCreatedConsumer = kafkaWrapper.getConsumer(
+    'user-created-consumer'
+  ) as UserCreatedConsumer;
+  await userCreatedConsumer.listen();
+
+  // Initialize Redis if REDIS_HOST is defined
+  if (process.env.REDIS_HOST) {
+    RedisClient.getInstance();
+    console.log('Connected to Redis');
+  } else {
+    console.warn('REDIS_HOST is not defined, not using Redis cache');
   }
+
   app.listen(3000, () => {
     console.log('Listening on port 3000, user service is running...');
   });
@@ -65,4 +64,9 @@ const shutdown = async () => {
   process.exit(0);
 };
 
-start();
+start().catch((err) => {
+  // ts-node-dev keeps running after an uncaught error, so exit explicitly.
+  // Kubernetes then restarts the pod.
+  console.error('Error starting up:', err);
+  process.exit(1);
+});

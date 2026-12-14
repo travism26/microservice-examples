@@ -28,6 +28,10 @@ const start = async () => {
     throw new Error('KAFKA_CLIENT_ID must be defined');
   }
 
+  // Connect before the consumer starts, or the first events are lost
+  await mongoose.connect(process.env.MONGO_URI);
+  console.log('Connected to mongoDB');
+
   const clientId = process.env.KAFKA_CLIENT_ID || 'eventlogger';
   await kafkaWrapper.initialize([process.env.KAFKA_BROKER], clientId);
   await kafkaWrapper.addConsumer(
@@ -39,15 +43,14 @@ const start = async () => {
   ) as SystemEventsConsumer;
   await systemEventsConsumer.listen();
 
-  try {
-    await mongoose.connect(process.env.MONGO_URI);
-    console.log('Connected to mongoDB');
-  } catch (err) {
-    console.error(err);
-  }
   app.listen(3000, () => {
     console.log('listening on port 3000 event logger service is running...');
   });
 };
 
-start();
+start().catch((err) => {
+  // ts-node-dev keeps running after an uncaught error, so exit explicitly.
+  // Kubernetes then restarts the pod.
+  console.error('Error starting up:', err);
+  process.exit(1);
+});
