@@ -16,11 +16,11 @@ export class UserCreatedConsumer extends Consumer<UserCreatedEvent> {
   // Method to handle incoming messages
   // This method will be called for each message received by the consumer
   async onMessage(data: UserCreatedEvent['data']) {
-    console.log(' - onMessage() -> Event data:', data);
+    console.log(' - onMessage() -> User ID:', data.userId);
     // we can add some validation here to check if the user already exists
     const existingUser = await User.findById(data.userId);
     if (existingUser) {
-      console.log(' - onMessage() -> User already exists:', existingUser);
+      console.log(' - onMessage() -> User already exists:', data.userId);
       return;
     }
     // do some security checks:
@@ -37,6 +37,6 @@ export class UserCreatedConsumer extends Consumer<UserCreatedEvent> {
       lastName: '',
     });
     await newUser.save();
-    console.log(' - onMessage() -> New user saved:', newUser);
+    console.log(' - onMessage() -> New user saved:', newUser.id);
   }
 }

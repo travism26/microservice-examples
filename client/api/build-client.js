@@ -8,11 +8,17 @@ export default ({ req }) => {
     // we are on the server
     // requests should be made to http://SERVICENAME.NAMESPACE.svc.cluster.local
     // http://ingress-nginx-controller.ingress-nginx.svc.cluster.local
-    return axios.create({
+    const client = axios.create({
       baseURL:
         'http://ingress-nginx-controller.ingress-nginx.svc.cluster.local',
       headers: req.headers,
     });
+    // Next.js logs the error when a page fails to render. An axios error holds
+    // the request headers, so it would print the session cookie.
+    client.interceptors.response.use(undefined, (err) => {
+      throw new Error(`${err.config?.url}: ${err.message}`);
+    });
+    return client;
   } else {
     // we are on the browser
     // requests can be made with a base url of ''

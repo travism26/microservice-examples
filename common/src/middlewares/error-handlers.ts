@@ -15,7 +15,9 @@ export const errorHandler = (
     return res.status(err.statusCode).send({ errors: err.serializeErrors() });
   }
 
-  console.error('error-handlers: ', err);
+  // A JSON error from body-parser holds the request body, which can contain a
+  // password. Its message quotes part of the body, so log only the name.
+  console.error('error-handlers: ', 'body' in err ? err.name : err);
   res.status(400).send({
     errors: [
       {

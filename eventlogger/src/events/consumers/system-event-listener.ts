@@ -12,7 +12,7 @@ export class SystemEventsConsumer extends Consumer<SystemEvent> {
   // Method to handle incoming messages
   // This method will be called for each message received by the consumer
   async onMessage(data: SystemEvent['data']) {
-    console.log('SystemEventsConsumer - onMessage() -> Event data:', data);
+    console.log('SystemEventsConsumer - onMessage() -> Event:', data.eventId);
     // Process the incoming event data here
     eventProcessor.processEvent(data);
   }
