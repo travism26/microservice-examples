@@ -24,9 +24,9 @@ export const currentUser = (
   res: Response,
   next: NextFunction
 ) => {
-  // if the jwt is not null, we will try to verify it
-  // if it is not valid, we will send back null
-  // if it is valid, we will send back the payload
+  // if there is a jwt, we will try to verify it
+  // if it is valid, we will set req.currentUser to its payload
+  // if it is not valid, the person counts as signed out
   if (!req.session?.jwt) {
     return next();
   }
@@ -44,7 +44,7 @@ export const currentUser = (
     // in other middlewares
     req.currentUser = payload;
   } catch (err) {
-    res.send({ currentUser: null });
+    // leave req.currentUser unset, so requireAuth answers with a 401
   }
 
   next();
