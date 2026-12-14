@@ -1,6 +1,6 @@
 import express, { Request, Response } from 'express';
 import { User } from '../models/user';
-import { requireAuth } from '@rickjms/microservices-common';
+import { NotAuthorizedError, requireAuth } from '@rickjms/microservices-common';
 import { RedisClient } from '../redis-client';
 
 const router = express.Router();
@@ -19,13 +19,12 @@ const fetchUserAndCache = async (userId: string) => {
 };
 
 /**
- * Route handler for fetching a user's details by ID.
+ * Route handler for fetching the caller's own record.
  *
- * This endpoint requires authentication. It extracts the user's ID from the request parameters,
- * then fetches the user's details from the database using the provided ID. Finally, it sends the
- * user's details back in the response.
+ * This endpoint requires authentication. The ID in the path must be the ID in the caller's
+ * session token. Any other ID gets a 401, whether or not a record exists.
  *
- * @route GET /api/users/:id
+ * @route GET /api/user/:id
  * @access Private
  * @param {Request} req - Express request object, containing the user's ID in the request parameters.
  * @param {Response} res - Express response object used to send back the user data.
@@ -34,8 +33,13 @@ router.get(
   '/api/user/:id',
   requireAuth,
   async (req: Request, res: Response) => {
-    const redis = RedisClient.getInstance();
     const userId = req.params.id;
+
+    if (userId !== req.currentUser!.id) {
+      throw new NotAuthorizedError();
+    }
+
+    const redis = RedisClient.getInstance();
 
     // Check Redis for cached user data
     const cachedUser = await redis.get(getUserKey(userId));

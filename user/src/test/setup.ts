@@ -18,7 +18,7 @@ jest.mock('../redis-client');
 // and put this function in there and import it in all the test files
 // but this is a better approach as it is a global function
 declare global {
-  var signin: () => string[];
+  var signin: (id?: string) => string[];
   var sessionCookie: (token: string) => string[];
 }
 
@@ -64,9 +64,9 @@ afterAll(async () => {
   await mongoose.connection.close();
 });
 
-global.signin = () => {
+global.signin = (id = new mongoose.Types.ObjectId().toHexString()) => {
   const payload = {
-    id: new mongoose.Types.ObjectId().toHexString(),
+    id,
     email: 'test@test.com',
   };
   // Create the JWT!

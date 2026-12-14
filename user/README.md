@@ -8,8 +8,7 @@ Here are some of the routes that I plan on implementing for the user service:
 
 | Route             | Method | Body                                  | Goal                      |
 |-------------------|--------|---------------------------------------|---------------------------|
-| `/api/users/:id`  | GET    | None                                  | Retrieve a single user    |
-| `/api/users`      | POST   | `{ "name": "string", "email": "string" }` | Create a new user         |
+| `/api/user/:id`   | GET    | None                                  | Retrieve the caller's own record |
 | `/api/users/:id`  | PUT    | `{ "name": "string", "email": "string" }` | Update an existing user   |
 | `/api/users/:id`  | DELETE | None                                  | Delete an existing user   |
 

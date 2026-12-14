@@ -9,7 +9,6 @@ import {
   currentUser,
 } from '@rickjms/microservices-common';
 import { indexUserRouter } from './routes/index';
-import { newUserRouter } from './routes/new';
 
 // cert error type in google: thisisunsafe
 const app = express();
@@ -23,7 +22,6 @@ app.use(
 // this is to ensure that the current user is available to all routes.
 app.use(currentUser);
 app.use(indexUserRouter);
-app.use(newUserRouter);
 
 app.all('*', async (req, res) => {
   throw new NotFoundError();

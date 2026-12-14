@@ -129,7 +129,7 @@ Evidence for this pair:
 ### How to tell that it worked
 
 1. Before the change, run `CLIENT LIST` on Redis under normal use. Confirm that user is the only client.
-2. Sign up, then request `GET /api/user/:id` twice. The second request logs `Cache hit: returning user data from Redis`.
+2. Sign up, then request `GET /api/user/:id` twice with your own ID. The second request logs `Cache hit: returning user data from Redis`.
 3. Run `redis-cli -h user-redis-srv ping` from a pod with no identity. It returns `PONG` today and must fail afterward.
 4. Repeat step 3 from a pod that has a valid but different identity. It must also fail.
 5. Roll back, repeat step 2, and write down the time that the rollback took.
@@ -198,7 +198,7 @@ U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-dp.yaml:30
 U6  infra/traefik_NOTWORKING/NOT_WORKING/00-role.yaml:11
 F4  infra/traefik_NOTWORKING/NOT_WORKING/default-values.yaml:89,438,848,930,938,951,958
 F5  infra/traefik_NOTWORKING/traefik-resources.yaml:96,129
-F6  user/README.md:18,20
+F6  user/README.md:17,19
 F8  user/src/index.ts:9-10
 F8  user/src/test/setup.ts:39
 ```
