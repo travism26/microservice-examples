@@ -205,6 +205,17 @@ Evidence for this pair:
 - **Fixed: the README installed Strimzi without a version.** It now installs 0.44.0, the newest version that runs these manifests. Strimzi 0.45.0 removed Kafka 3.7.0, 0.46.0 removed ZooKeeper support, and 1.0.0 removed the `v1beta2` API ([changelog](https://github.com/strimzi/strimzi-kafka-operator/blob/main/CHANGELOG.md), [Kafka versions in 0.44.0](https://github.com/strimzi/strimzi-kafka-operator/blob/0.44.0/kafka-versions.yaml)). An earlier version of this document said "0.45 or earlier", which was wrong.
 - **Fixed: the `redis` image had no tag.** It is now `redis:8.12.2`. The publisher can rebuild a tag, so compare the digest before and after the pilot. On 2026-12-14 the tag pointed to `sha256:e490f9a6ba3361161b216cfd6f2fc4126c6e41d63b4c3611fb36dd3f14757030`. The mongo, Grafana, Prometheus, and kafka-ui images now have version tags too. mongo stays on 7.0, the newest server that [Mongoose 7 lists as compatible](https://github.com/Automattic/mongoose/blob/7.x/docs/compatibility.md).
 
+### Results of the second pair
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and `redis:8.12.2`. Each cell is the answer to `redis-cli ping`, through the Service and straight to the pod IP.
+
+| Caller | Before |
+|---|---|
+| Pod with no identity | `PONG` |
+| Pod with another identity | `PONG` |
+
+- Before the change, `CLIENT LIST` showed one client, an `ioredis` connection from the IP of the user pod.
+
 ### Why the other links come later
 
 | Pair | Why it is not first |
