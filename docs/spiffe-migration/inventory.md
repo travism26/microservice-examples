@@ -1,0 +1,205 @@
+# Static secret inventory before the SPIFFE migration
+
+Read at `v1.0-handwritten` (`c6ca158`) for [issue #1](https://github.com/travism26/microservice-examples/issues/1). This document covers discovery only. It follows step A of Track 2 in the [roadmap](https://github.com/travism26/harness-lab/blob/ea3ea2a8f300a1453ce48a949295f3933ac229a8/docs/research/secrets-to-svid-roadmap/roadmap.md) and the verdict rules in [R2](https://github.com/travism26/harness-lab/blob/ea3ea2a8f300a1453ce48a949295f3933ac229a8/docs/research/secrets-to-svid-roadmap/02-discovery-and-inventory.md).
+
+## Summary
+
+- **No workload in this repo authenticates to another workload with a static secret today.** The Kafka credential is defined and injected, but nothing checks it. Mongo, Redis, and the HTTP links have no credential.
+- **`JWT_KEY` signs end-user JWTs. It is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in.
+- **The migration adds identity to open links.** It retires no live workload secret. The [unauthenticated links](#unauthenticated-links-between-workloads) are the real work list.
+- **Convert `user` to `user-redis` first.** See the [recommendation](#recommended-first-pair-user-to-user-redis).
+
+## How to rerun the check
+
+Run these commands from the repo root. The script needs Node and Git, and no packages.
+
+```sh
+node docs/spiffe-migration/find-secret-refs.mjs            # list references in tracked files
+node docs/spiffe-migration/find-secret-refs.mjs --check    # fail if a reference is missing from the map below
+node docs/spiffe-migration/find-secret-refs.mjs --local    # list references in untracked and ignored files
+```
+
+The committed output is [`secret-refs.txt`](secret-refs.txt). The script prints names and never values. It skips `package-lock.json` files and this folder. It does not read Git history or a running cluster.
+
+## Secrets in use
+
+Paths under `infra/k8s` are applied by `skaffold dev` (`skaffold.yaml:3-5`). Paths directly under `infra/kafka` are applied by `kubectl apply -f infra/kafka/` (`README.md`, "How to run locally").
+
+| ID | Name | Defined at | Consumers and how | Purpose | SPIFFE verdict | Evidence |
+|---|---|---|---|---|---|---|
+| S1 | `JWT_KEY` in Secret `jwt-secret` | Created by hand. The command and a sample value are at `README.md:45` and `auth/README.md:35`. | **auth** signs at `auth/src/routes/signin.ts:56-59` and `signup.ts:37-41`, and verifies in `current-user.ts:7`. **user** verifies through `currentUser` (`user/src/app.ts:24`). **eventlogger** requires it at startup (`eventlogger/src/index.ts:8`) and mounts `currentUser` (`app.ts:22`), but serves no route. All three read env `JWT_KEY` from `secretKeyRef`: `auth-depl.yaml:19-23`, `user-depl.yaml:19-23`, `eventlogger-depl.yaml:23-27`. | End-user authentication: JWT signing and verification | **Stays a secret.** It is a signing key, and R2 rules out signing keys. | Check output. `jwt.verify` reads `JWT_KEY` in the locked `@rickjms/microservices-common` builds 1.0.7, 1.0.11, and 1.0.12. |
+| S2 | `my-kafka-user-secret`, inline copy | `infra/kafka/kafka-deployment.yaml:107-115` | **kafka-ui** reads it as `KAFKA_CLUSTERS_0_USERNAME` and `KAFKA_CLUSTERS_0_PASSWORD` (`infra/kafka/kafka-ui.yaml:30-41`). The value has no effect. See [Kafka credential](#the-kafka-credential-authenticates-nothing). | Broker credential, injected but not effective | **Conditional.** A broker can accept an SVID only after its certificate is mapped to a Kafka principal. See [why not Kafka first](#why-the-other-links-come-later). | Check output, Strimzi 0.43.0 and kafka-ui source |
+| S3 | `my-kafka-user-secret`, second copy with different values | `infra/kafka/kafka-resources/kafka-secrets.yaml:1-9`. Comments at lines 13 and 14 hold the plaintext. | None through the documented steps. `kubectl apply -f infra/kafka/` does not recurse into `kafka-resources/`. Applied by hand, it overwrites S2. | Broker credential, inactive duplicate | **Conditional**, as S2. Delete this copy instead of migrating it. | Check output. The username and password values look swapped when compared with the comments. |
+| S4 | SCRAM password for `KafkaUser` `my-kafka-user` | `infra/kafka/kafka-deployment.yaml:69-105`, for the TLS listener at lines 15-20 | None. No client uses port 9093. | Broker credential, declared but never created | **Conditional**, as S2. | Check output and Strimzi 0.43.0 source |
+| S5 | `KAFKA_USER` and `KAFKA_PASSWORD` env blocks | Commented out: `auth-depl.yaml:32-41`, `eventlogger-depl.yaml:32-41`, `user-depl.yaml:34-43` | None. No code reads either variable. | Broker credential, commented out | **Conditional**, as S2. Delete these blocks instead of migrating them. | Check output |
+| S6 | Grafana `admin_user` and `admin_password` | `infra/k8s/grafana-depl.yaml:15-16`, in a ConfigMap and not in a Secret | **grafana** reads a mounted `grafana.ini` (`grafana-depl.yaml:46-48`). People sign in at NodePort 30008. | Admin UI login | **Stays a secret.** A person signs in, not a workload. Use single sign-on or a Secret. Anonymous access is also on (`:18-19`). | Check output |
+| S7 | `JWT_KEY` test value | `auth/src/test/setup.ts:37`, `user/src/test/setup.ts:30`, `eventlogger/src/test/setup.ts:35` | Jest suites only. The user and eventlogger suites sign their own tokens at `user/src/test/setup.ts:64` and `eventlogger/src/test/setup.ts:69`. | End-user authentication in tests | **Stays a secret**, as S1. It has no value outside tests. | Check output |
+
+### What sharing `JWT_KEY` allows
+
+`JWT_KEY` is symmetric, so every service that can verify a token can also mint one. user and eventlogger can each create a valid session for any person. The user and eventlogger test suites already do it with `jwt.sign`.
+
+Two facts raise the impact. Tokens carry no expiry, because neither `jwt.sign` call sets `expiresIn`. The session cookie is unsigned (`signed: false` in each `app.ts`), so the JWT is its only protection.
+
+The follow-up can decide whether auth should sign with a private key and share only the public key. eventlogger can drop the key, because it serves no route.
+
+### The Kafka credential authenticates nothing
+
+The issue lists `my-kafka-user-secret` as the credential of SCRAM user `my-kafka-user`. The manifests do not connect the two:
+
+1. Strimzi writes a generated password to a Secret with the same name as the `KafkaUser`, here `my-kafka-user`. It uses your own password only when the `KafkaUser` references a Secret ([Strimzi 0.43.0 client authentication](https://github.com/strimzi/strimzi-kafka-operator/blob/0.43.0/documentation/modules/security/con-securing-client-authentication.adoc)). This `KafkaUser` has no such reference.
+2. The `KafkaUser` declares `simple` ACLs, but the `Kafka` resource does not enable authorization. Strimzi 0.43.0 rejects that combination ([`KafkaUserModel.java:134`](https://github.com/strimzi/strimzi-kafka-operator/blob/0.43.0/user-operator/src/main/java/io/strimzi/operator/user/model/KafkaUserModel.java#L134)). The SCRAM user is therefore never created.
+3. Every client connects to port 9092, which has no TLS and no authentication (`kafka-deployment.yaml:11-14`).
+4. kafka-ui has no `authentication`, `username`, or `password` property on a cluster ([`ClustersProperties.java`](https://github.com/provectus/kafka-ui/blob/master/kafka-ui-api/src/main/java/com/provectus/kafka/ui/config/ClustersProperties.java)).
+
+The ACLs would not fit the code either. They name `systems-topic` and `systems-group`. The code uses `system-events`, `auth-service.USER_SIGNUP`, `system-events-group`, and `user-created-consumer-group`.
+
+These points come from source code and manifests. No cluster was running to confirm them.
+
+## Unused, historical, and local credentials
+
+The Kong and Traefik folders are marked as not working, and no documented command applies them.
+
+| ID | Name | Defined at | Consumers and how | Purpose | SPIFFE verdict | Evidence |
+|---|---|---|---|---|---|---|
+| U1 | Kong cluster certificate and key, Secret `kong-cluster-cert` | Commands at `kong_hybrid-notworking/README.md:20-21` | Kong control plane and data plane, as mounted files: `values-cp.yaml:10,17-18` and `values-dp.yaml:10,23-25` | Service-to-service authentication. Unused. | **Replaceable** in principle, because it only proves which Kong node is calling. Delete it with the folder. | Check output |
+| U2 | Kong license, Secret `kong-enterprise-license` | Command at `kong_hybrid-notworking/README.md:17` | Kong, through `license_secret`: `values-cp.yaml:35` and `values-dp.yaml:30` | Vendor license. Unused. The sample value is an empty object. | **Stays a secret.** It does not identify a workload. | Check output |
+| U3 | Kong Postgres user and password, two copies | `values-cp.yaml:24-25` and `values-cp.yaml:69` | Kong control plane through `env`, and the bundled Postgres chart | Datastore credential. Unused. | **Conditional.** PostgreSQL matches the certificate Common Name, and a SPIFFE ID is in the URI SAN (R2). | Check output |
+| U4 | Kong Manager password | `values-cp.yaml:30` | Kong control plane through `env`. Kong Manager is disabled (`values-cp.yaml:55-56`). | Admin UI login. Unused. | **Stays a secret.** A person signs in. | Check output |
+| U5 | Kong cluster key in Git history | Added in `d6f79e9` and deleted in `8f9f6d2`, at `infra/k8s/kong_gateway/tls.key` | None | Service-to-service authentication. Unused and public. | **Replaceable**, as U1. Treat the key as compromised and never reuse it. | `git log --all -- '*.key'` |
+| U6 | Traefik access to every Secret | `infra/traefik_NOTWORKING/NOT_WORKING/00-role.yaml:11` | ServiceAccount `traefik-account` through a ClusterRole | A permission, not a secret. Unused. | Not applicable. If applied, it can read S1 and S2. | Check output |
+| U7 | Local files that Git ignores: `auth/.env` and `kong_hybrid-notworking/tls.key` | Not tracked. Present on one development machine. | No code loads `auth/.env`. The key is a newer pair than U5. | Local development copies of S1, a Mongo URI, and U1 | Follow the verdict of each original. Delete the files when they are not needed. | `--local` mode |
+
+Kong paths in this table are relative to `infra/kong_gateway(NOT_WORKING)/`.
+
+## Unauthenticated links between workloads
+
+Each link below accepts any caller that can reach the port. No NetworkPolicy exists in the repo.
+
+| Link | Caller to receiver | Port | What crosses it | Evidence |
+|---|---|---|---|---|
+| N1 | user to user-redis | 6379 | Cached user records | `user/src/redis-client.ts:11-13`, `user/src/routes/index.ts:16,69`, `infra/k8s/user-redis-depl.yaml:16` |
+| N2 | prometheus to auth | 3000, `/metrics` | Process and login metrics | `infra/k8s/prometheus-depl.yaml:13-16`, `auth/src/routes/metrics.ts:34` |
+| N3 | auth to auth-mongo | 27017 | Accounts and password hashes | `infra/k8s/auth-depl.yaml:24-25`, `auth/src/index.ts:49` |
+| N4 | user to user-mongo | 27017 | User records | `infra/k8s/user-depl.yaml:24-25`, `user/src/index.ts:33` |
+| N5 | eventlogger to eventlogger-mongo | 27017 | Event log | `infra/k8s/eventlogger-depl.yaml:28-29`, `eventlogger/src/index.ts:46` |
+| N6 | auth to Kafka, producer | 9092 | `system-events` and `auth-service.USER_SIGNUP` | `auth/src/index.ts:26-34`, `auth/src/routes/signup.ts:57,74`, `signin.ts:73` |
+| N7 | user to Kafka, consumer | 9092 | `auth-service.USER_SIGNUP` | `user/src/index.ts:24-32` |
+| N8 | eventlogger to Kafka, consumer | 9092 | `system-events` | `eventlogger/src/index.ts:35-43` |
+| N9 | kafka-ui to Kafka | 9092 | All topics, read and write | `infra/kafka/kafka-ui.yaml:26-27` |
+| N10 | kafka-ui to ZooKeeper, configured | 2181 | Nothing confirmed. The current kafka-ui source has no such property. | `infra/kafka/kafka-ui.yaml:28-29` |
+| N11 | ingress-nginx to auth, user, and client | 3000 | All browser traffic | `infra/k8s/ingress-srv.yaml:13-33` |
+| N12 | client to ingress-nginx, during server rendering | 80 | The browser's request headers, with the session cookie | `client/api/build-client.js:11-15`, `client/pages/_app.js:16` |
+
+**auth, user, and eventlogger never call each other over HTTP.** None of them contains an HTTP client. auth reaches user and eventlogger only through Kafka.
+
+user trusts any message on `auth-service.USER_SIGNUP`. Anyone who can reach port 9092 can create user records. A comment at `user/src/events/consumers/user-created-listener.ts:26-30` lists a check of the source service as future work.
+
+NodePorts let people reach Grafana (30008), kafka-ui (30007), and Prometheus (30090). `infra/dev/auth-dev-srv.yaml` adds auth (31515) when it is applied by hand. These are not workload links.
+
+## Recommended first pair: user to user-redis
+
+The pair has no credential today. `new Redis({ host })` passes no password and no TLS, and the `redis` container sets no password.
+
+Evidence for this pair:
+
+- **It has one caller.** `user/src/redis-client.ts` holds the only Redis client in the repo, and only `user-depl.yaml` sets `REDIS_HOST`.
+- **The receiver serves nothing else.** No ingress, NodePort, or kubelet probe uses port 6379. You can refuse every other caller without an exception.
+- **The data is worth protecting.** `GET /api/user/:id` returns a cached record without a check against Mongo (`user/src/routes/index.ts:69-73`). Today any pod can read those records or plant a false one.
+- **The data is disposable.** Redis is a cache with a one-hour expiry, so a restart loses nothing.
+- **A failure stays on one route.** Only `GET /api/user/:id` uses Redis, and the client UI does not call it.
+
+### How to tell that it worked
+
+1. Before the change, run `CLIENT LIST` on Redis under normal use. Confirm that user is the only client.
+2. Sign up, then request `GET /api/user/:id` twice. The second request logs `Cache hit: returning user data from Redis`.
+3. Run `redis-cli -h user-redis-srv ping` from a pod with no identity. It returns `PONG` today and must fail afterward.
+4. Repeat step 3 from a pod that has a valid but different identity. It must also fail.
+5. Roll back, repeat step 2, and write down the time that the rollback took.
+
+### Risks
+
+- **Every app pod runs as the `default` ServiceAccount.** No active manifest sets `serviceAccountName`. With Istio's built-in identity, all pods would share one SPIFFE ID, so step 4 could not fail. Give user and user-redis their own ServiceAccounts first. Track 2 step A requires the same.
+- **This pilot does not rehearse secret retirement.** With no secret, the pair skips the `both`, disabled, and deleted stages. No other active pair would rehearse them either.
+- **A refused connection breaks the route, not only the cache.** The handler awaits Redis with no fallback to Mongo. ioredis retries a command 20 times by default before it fails.
+- **user needs a working Kafka before it connects to Mongo.** Both calls share one `try` block (`user/src/index.ts:22-45`). The README installs Strimzi without a version. Strimzi 0.46.0 removed ZooKeeper support, and 1.0.0 removed the `v1beta2` API that these manifests use ([changelog](https://github.com/strimzi/strimzi-kafka-operator/blob/main/CHANGELOG.md)). Install version 0.45 or earlier for the pilot.
+- **The `redis` image has no tag.** Record its digest so that the before and after runs compare the same software.
+
+### Why the other links come later
+
+| Pair | Why it is not first |
+|---|---|
+| auth and user | They have no direct link. Each would convert its own link to Kafka. |
+| auth, user, or eventlogger to Kafka (N6 to N8) | This is the most valuable target, because a forged event creates users. It is also the hardest. Four workloads share port 9092. Kafka's default principal comes from the certificate subject, and a SPIFFE ID is in the URI SAN. With Istio ambient mode, the NetworkPolicy that Strimzi generates may block port 15008. |
+| prometheus to auth (N2) | It has one caller and low impact. But `/metrics` shares port 3000 with sign-in traffic, so the rule must match a path. A mistake can block sign-in. It is a good second pair. |
+| Mongo links (N3 to N5) | Each has one caller, like Redis. But a failure stops sign-in or loses writes. Convert them after Redis, with the same method. |
+
+### Open item
+
+The issuer is not decided. Track 2 says to choose between Istio's built-in identity and SPIRE before step B. Istio needs no code change for this pair. With SPIRE alone, ioredis and Redis must both load SVIDs.
+
+`infra/istio/` does not settle the question. It holds a gateway, a virtual service, and an exported Istio 1.23.0 injector template, and no documented command applies them.
+
+## Map from check output to rows
+
+`--check` reads this block. It fails when a reference has no entry, or when an entry matches no reference.
+
+```check-map
+F7  README.md:74
+S1  README.md:45
+F3  auth/README.md:28
+S1  auth/README.md:35
+S1  auth/src/index.ts:10-11
+F2  auth/src/models/user.ts:8,23,32
+F3  auth/src/routes/__test__/signin.test.ts:17,25,37,47,55
+F3  auth/src/routes/__test__/signout.test.ts:9
+F3  auth/src/routes/__test__/signup.test.ts:17,27,35,45,55,65
+S1  auth/src/routes/signin.ts:58
+S1  auth/src/routes/signup.ts:40
+F2  auth/src/services/password.ts:7,14
+S7  auth/src/test/setup.ts:37
+F3  auth/src/test/setup.ts:67
+S1  common/src/middlewares/current-user.ts:37
+S1  eventlogger/src/index.ts:8-9
+S7  eventlogger/src/test/setup.ts:35,69
+F1  infra/istio/injector-configmap.yaml:434,436,439,443,446,450,462,519,536,539,541,552,554,556,557,558,726,728,731,735,738,746,787,799,802,804,807,808,809,1065,1068,1072,1075,1083,1116,1120,1158,1170,1173,1175,1184,1185,1186,1418,1419,1425,1454,1461,1462,1463,1742,1744,1747,1751,1754,1762,1797,1806,1807,1808,1872,1934
+S1  infra/k8s/auth-depl.yaml:19,21-23
+S5  infra/k8s/auth-depl.yaml:32,34-37,39-41
+S1  infra/k8s/eventlogger-depl.yaml:23,25-27
+S5  infra/k8s/eventlogger-depl.yaml:32,34-37,39-41
+S6  infra/k8s/grafana-depl.yaml:15-16
+S1  infra/k8s/user-depl.yaml:19,21-23
+S5  infra/k8s/user-depl.yaml:34,36-39,41-43
+S4  infra/kafka/kafka-deployment.yaml:20,78
+S2  infra/kafka/kafka-deployment.yaml:108,110,114-115
+S3  infra/kafka/kafka-resources/kafka-secrets.yaml:2,4,8-9,13-14
+S2  infra/kafka/kafka-ui.yaml:31-32,34-37,39-41
+U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:17
+U1  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:20-21
+U1  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-cp.yaml:10,17-18
+U3  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-cp.yaml:24-25,69
+U4  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-cp.yaml:30
+U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-cp.yaml:35
+U1  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-dp.yaml:10,23-25
+U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/values-dp.yaml:30
+U6  infra/traefik_NOTWORKING/NOT_WORKING/00-role.yaml:11
+F4  infra/traefik_NOTWORKING/NOT_WORKING/default-values.yaml:89,438,848,930,938,951,958
+F5  infra/traefik_NOTWORKING/traefik-resources.yaml:96,129
+F6  user/README.md:19,21
+S1  user/src/index.ts:9-10
+S7  user/src/test/setup.ts:30,64
+```
+
+### False positives
+
+| ID | What matched | Why it is not an inventory item |
+|---|---|---|
+| F1 | Istio injector template | Istio's own identity mounts, projected tokens, and optional pull secrets. The template defines no application secret. |
+| F2 | `password` in auth models and `password.ts` | Types and parameters for a person's password. The stored value is a salted scrypt hash. |
+| F3 | `password` in auth tests and the `curl` example | Sample sign-up data. Tests use an in-memory Mongo. |
+| F4 | Traefik chart defaults | Empty or commented-out fields from the vendor's `values.yaml` |
+| F5 | Traefik ServiceAccount token mount | A short-lived token that Kubernetes creates for the pod |
+| F6 | `DOCKER_USERNAME` | An account name in a `docker build` example, not a credential |
+| F7 | `secret/my-kafka-user-secret created` | Sample terminal output. S2 covers the Secret. |
+
+The issue's `rg` command finds three lines that the script does not list: `values-cp.yaml:29`, `default-values.yaml:950`, and `default-values.yaml:957`. All three are comments above lines that U4 and F4 cover.
