@@ -9,7 +9,7 @@ Some items were fixed after that tag. Their text starts with **Fixed** and keeps
 - **No workload authenticates to another with a static secret.** notifications used to send `USER_INTERNAL_API_KEY` (S8) to user. Istio now gives notifications an SVID, user accepts only that identity on port 3001, and the key is gone. The key was added on purpose, so that the migration had a live secret to retire. At `v1.0-handwritten` no such secret existed. The Kafka credential was defined and injected, but nothing checked it, and it is now deleted.
 - **The JWT signing key is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in. At `v1.0-handwritten`, three services shared the key `JWT_KEY`. Now only auth holds a signing key, `JWT_PRIVATE_KEY`.
 - **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The Mongo of eventlogger accepts only the identity of eventlogger (N5). The Mongo of auth accepts only the identity of auth (N3). Only the identity of prometheus can read `/metrics` on auth (N2). Kafka and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
-- **Six pairs are done. Prototype the Kafka links next.** See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), the [fifth pair](#fifth-pair-prometheus-to-auth), the [sixth pair](#sixth-pair-auth-to-auth-mongo), and [what comes next](#next-the-kafka-links).
+- **Six pairs are done, and the Kafka links are prototyped.** The plan is proxies on the brokers and one policy on port 9092. See the [plan](#plan-for-the-kafka-links). See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), the [fifth pair](#fifth-pair-prometheus-to-auth), the [sixth pair](#sixth-pair-auth-to-auth-mongo), and [what comes next](#next-the-kafka-links).
 
 ## How to rerun the check
 
@@ -441,10 +441,47 @@ This pair has no credential, so each rollback lets every pod read and change the
 
 ## Next: the Kafka links
 
-Every link to Mongo and Redis is done. The links that remain are the Kafka links (N6 to N9 and N14), N10, and the ingress links (N11 and N12).
+Every link to Mongo and Redis is done, and N10 is deleted. The links that remain are the Kafka links (N6 to N9 and N14) and the ingress links (N11 and N12).
 
-- **Prototype Kafka before you convert a pair.** Five workloads share port 9092. Answer two questions on the test cluster first. Can the Strimzi 0.44.0 brokers and ZooKeeper run with Istio sidecars? Or must Kafka keep its own TLS listener and map the SPIFFE ID in the URI SAN to a Kafka principal?
-- **Check N10 first.** kafka-ui sets a ZooKeeper address that the current kafka-ui source does not read. If that is still true, delete the setting.
+### Plan for the Kafka links
+
+**Recommendation: give the brokers a proxy, and keep ZooKeeper out of the mesh.** Convert the five links at once with one policy on port 9092. Prototype A below did this on the test cluster, and every client kept working. Prototype B gives finer control, but Strimzi 0.44.0 drops the settings it needs.
+
+1. **Brokers only.** Add the label `sidecar.istio.io/inject: 'true'` to `spec.kafka.template.pod` and `spec.entityOperator.template.pod`. Do not add it to ZooKeeper.
+2. **kafka-ui gets a proxy (N9).** Without one, it is refused once the policy is on.
+3. **The policy.** STRICT mTLS on port 9092 only, and an `ALLOW` that lets only auth, user, eventlogger, notifications and kafka-ui reach port 9092. Other ports must stay open, because the cluster operator has no proxy.
+4. **Then a Kafka-level check, if it is needed.** Istio decides who may connect, but not who may write which topic. The four allowed services can still write `auth-service.USER_SIGNUP`. Only Kafka ACLs on a SPIFFE principal can stop that (prototype B).
+
+**Order and what a failure stops.** One policy covers all callers, so no caller goes first. The broker roll is the risky step.
+
+- A failure of the consumers (user, eventlogger, notifications) stops only their work. Events wait in Kafka. After a restart, eventlogger saved 15 waiting events.
+- A failure of the producer stops sign-up. With ZooKeeper down, sign-up got no answer for 40 seconds. auth loses events when Kafka is down at its start, so restart auth only after `kafka-stable.sh`.
+- **A broker roll can stop eventlogger for good.** In two of three rolls, eventlogger's consumer stopped with `KafkaJSNonRetriableError: Replication-factor is invalid`, right after a broker restarted with an empty broker list. The pod stays `Running` and saves nothing until a restart. One roll was without proxies, so a proxy is not the cause. After each broker roll, check eventlogger.
+- **The port fails open.** A broker with no proxy accepts plaintext from anyone, even with the policy in place. Kafka binds `0.0.0.0`, and Strimzi does not let you change that.
+
+### Results of the Kafka prototype
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and Strimzi 0.44.0. Each probe is a kafkajs 2.2.4 client that lists topics and produces one record. Nothing in the repo changed. Every stage was rolled back.
+
+| Caller to port 9092 | Before | A: proxies on the brokers | A: policy on port 9092 | A: policy, brokers without proxies |
+|---|---|---|---|---|
+| auth | produce ok | produce ok, mTLS | produce ok | produce ok |
+| Pod with the identity `intruder` | produce ok | not probed | `Closed connection` | produce ok |
+| Pod with no identity | produce ok | not probed | `ECONNRESET` | produce ok |
+| kafka-ui, no proxy | online | online, plaintext | topics request fails with 500 | not probed |
+
+- **ZooKeeper cannot run with a proxy.** ZooKeeper checks the hostname of each quorum peer against its certificate. Behind a proxy, each peer seems to come from `127.0.0.6`, and ZooKeeper logged `Certificate for <127.0.0.6> doesn't match any of the subject alternative names`. All three pods lost the quorum. Strimzi does not allow `ssl.*` options, so you cannot turn the check off. Strimzi's own TLS with client certificates already protects ZooKeeper, and no app reaches it.
+- **The brokers and the entity operator run with proxies.** Their roll ended 87 seconds after ZooKeeper recovered. The broker proxies counted mTLS connections from `sa/auth`, `sa/user`, `sa/eventlogger`, `sa/notifications`, the entity operator and the other brokers. Traffic between brokers stayed on Strimzi's TLS inside the mesh.
+- **Every check passed with the policy on.** These checks were sign-up, sign-in, the user record, the notifications event, both events in the event log within 1 second, the rules of the earlier pairs, and the sign-in of every remembered account.
+- **Memory.** Free memory fell to 233 MB with seven proxies, during the ZooKeeper stage. With four proxies, on the brokers and the entity operator, the lowest was 394 MB. The memory of each proxy was not measured.
+
+**Prototype B: a TLS listener that maps the SVID to a Kafka principal.** An Istio SVID has an empty subject. Its only identity is `URI:spiffe://cluster.local/ns/<ns>/sa/<sa>`, it lasts 24 hours, and it is issued by `O=cluster.local`. The probes got their SVID from the proxy through `OUTPUT_CERTS`.
+
+- **Strimzi 0.44.0 drops the settings.** With `authentication: type: custom`, the operator logged `Configuration option ... is forbidden and will be ignored` for `ssl.client.auth`, `ssl.truststore.type`, `ssl.truststore.location` and `ssl.principal.mapping.rules`. Only `principal.builder.class` got through. Every client was then `ANONYMOUS`.
+- **With those lines added by hand, Kafka works as expected.** Reconciliation was paused and the broker ConfigMaps were edited. The stock mapping rule `RULE:^(.*)$/dn=[$1]/` gave every SVID the principal `User:dn=[]`, so mapping rules cannot tell services apart. A 40-line principal builder that reads the URI SAN gave `User:spiffe://cluster.local/ns/default/sa/auth` and `.../sa/intruder`. After an ACL for auth, auth could produce and `intruder` got `Topic authorization failed`. A client with no certificate failed the TLS handshake.
+- **B would need more work.** Every client would need TLS code: the three `kafka-wrapper.ts` files, `notifications/src/index.ts`, and kafka-ui. Clients read certificates only at start, so they would have to load new files before the SVID expires after 24 hours. The broker would need a custom class, and Strimzi would need a supported way to set client authentication. One option is `type: tls` with the Istio CA in place of the clients CA. That was not tested.
+
+**How to roll back prototype A.** Remove the template labels and wait for the roll. Then delete the `PeerAuthentication` and the `AuthorizationPolicy`. The roll took about 2 minutes and 20 seconds.
 
 ### Why the other links come later
 
