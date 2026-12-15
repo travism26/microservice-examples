@@ -8,8 +8,8 @@ Some items were fixed after that tag. Their text starts with **Fixed** and keeps
 
 - **No workload authenticates to another with a static secret.** notifications used to send `USER_INTERNAL_API_KEY` (S8) to user. Istio now gives notifications an SVID, user accepts only that identity on port 3001, and the key is gone. The key was added on purpose, so that the migration had a live secret to retire. At `v1.0-handwritten` no such secret existed. The Kafka credential was defined and injected, but nothing checked it, and it is now deleted.
 - **The JWT signing key is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in. At `v1.0-handwritten`, three services shared the key `JWT_KEY`. Now only auth holds a signing key, `JWT_PRIVATE_KEY`.
-- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The Mongo of eventlogger accepts only the identity of eventlogger (N5). Only the identity of prometheus can read `/metrics` on auth (N2). The Mongo of auth, Kafka, and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
-- **Five pairs are done. Give auth-mongo a volume, then convert `auth` to `auth-mongo` next.** See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), the [fifth pair](#fifth-pair-prometheus-to-auth), and the [next pair](#next-pair-auth-to-auth-mongo).
+- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The Mongo of eventlogger accepts only the identity of eventlogger (N5). The Mongo of auth accepts only the identity of auth (N3). Only the identity of prometheus can read `/metrics` on auth (N2). Kafka and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
+- **Six pairs are done. Prototype the Kafka links next.** See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), the [fifth pair](#fifth-pair-prometheus-to-auth), the [sixth pair](#sixth-pair-auth-to-auth-mongo), and [what comes next](#next-the-kafka-links).
 
 ## How to rerun the check
 
@@ -92,13 +92,13 @@ Kong paths in this table are relative to `infra/kong_gateway(NOT_WORKING)/`.
 
 ## Unauthenticated links between workloads
 
-Each link below accepts any caller that can reach the port, except five. N1 and N4 accept only the identity of user, N5 accepts only the identity of eventlogger, and N13 accepts only the identity of notifications. On N2, only the identity of prometheus can read `/metrics`. No NetworkPolicy exists in the repo.
+Each link below accepts any caller that can reach the port, except six. N1 and N4 accept only the identity of user, N3 accepts only the identity of auth, N5 accepts only the identity of eventlogger, and N13 accepts only the identity of notifications. On N2, only the identity of prometheus can read `/metrics`. No NetworkPolicy exists in the repo.
 
 | Link | Caller to receiver | Port | What crosses it | Evidence |
 |---|---|---|---|---|
 | N1 | user to user-redis | 6379 | Cached user records. **Fixed:** they cross over mTLS, and only the identity of user can connect. See [the results](#results-of-the-second-pair). | `user/src/redis-client.ts:11-13`, `user/src/routes/index.ts:16,69`, and the policies in `infra/k8s/user-redis-depl.yaml` |
 | N2 | prometheus to auth | 3000, `/metrics` | Process and login metrics. **Fixed:** they cross over mTLS, and only the identity of prometheus can read them. See [the results](#results-of-the-fifth-pair). | `infra/k8s/prometheus-depl.yaml:13-16`, `auth/src/routes/metrics.ts:34`, and the policies in `infra/k8s/auth-depl.yaml` |
-| N3 | auth to auth-mongo | 27017 | Accounts and password hashes | `infra/k8s/auth-depl.yaml:24-25`, `auth/src/index.ts:49` |
+| N3 | auth to auth-mongo | 27017 | Accounts and password hashes. **Fixed:** they cross over mTLS, and only the identity of auth can connect. See [the results](#results-of-the-sixth-pair). | `infra/k8s/auth-depl.yaml:24-25`, `auth/src/index.ts:49`, and the policies in `infra/k8s/auth-mongo-depl.yaml` |
 | N4 | user to user-mongo | 27017 | User records. **Fixed:** they cross over mTLS, and only the identity of user can connect. See [the results](#results-of-the-third-pair). | `infra/k8s/user-depl.yaml:24-25`, `user/src/index.ts:33`, and the policies in `infra/k8s/user-mongo-depl.yaml` |
 | N5 | eventlogger to eventlogger-mongo | 27017 | Event log. **Fixed:** it crosses over mTLS, and only the identity of eventlogger can connect. See [the results](#results-of-the-fourth-pair). | `infra/k8s/eventlogger-depl.yaml:28-29`, `eventlogger/src/index.ts:46`, and the policies in `infra/k8s/eventlogger-mongo-depl.yaml` |
 | N6 | auth to Kafka, producer | 9092 | `system-events` and `auth-service.USER_SIGNUP` | `auth/src/index.ts:26-34`, `auth/src/routes/signup.ts:57,74`, `signin.ts:73` |
@@ -390,14 +390,61 @@ This pair has no credential, so a rollback lets every pod read the metrics again
   The commands took 0.35 to 0.77 seconds of that time.
 - **To remove the proxies,** revert the commit `Give auth and prometheus proxies, so that Prometheus scrapes auth over mTLS`, and apply `infra/k8s/auth-depl.yaml` and `infra/k8s/prometheus-depl.yaml`. This restarts auth and prometheus. Restart auth only when Kafka is stable, because auth loses events when Kafka is down at its start. This rollback was not timed.
 
-## Next pair: auth to auth-mongo
+## Sixth pair: auth to auth-mongo
 
-This is link N3. It is the recommended next pair.
+**Done** with Istio sidecars. The rest of this section is the plan that was followed, then the [results](#results-of-the-sixth-pair).
+
+This is link N3. At the start, it had no credential. Mongoose connected to `mongodb://auth-mongo-srv:27017/auth` with no password and no TLS.
 
 - **It needs one new proxy.** auth has a proxy now.
 - **It repeats the method of the Mongo pairs.** Mongo is plain TCP with one caller in the repo and its own port. Only `infra/k8s/auth-depl.yaml` names `auth-mongo-srv`. Copy the policies in `infra/k8s/eventlogger-mongo-depl.yaml`.
 - **Add a volume first, in its own commit.** `auth-mongo-depl.yaml` has no volume, so each rollout that replaces the Mongo pod erases every account, and each person must sign up again. The earlier Mongo pairs accepted their data loss. This one should not. Check that an account survives a rollout before you add the proxy.
 - **A failure stops sign-in and sign-up.** auth exits when it cannot reach Mongo at startup.
+
+### Results of the sixth pair
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and `mongo:7.0.50`. Each cell is the answer to `mongosh` with a `ping` and a count of `auth.users`, through the Service and straight to the pod IP.
+
+| Caller | Before | Stage `volume` | Stage `proxy` | Stage `allow only auth` |
+|---|---|---|---|---|
+| auth | allowed, plaintext | allowed, plaintext | allowed, mTLS | allowed, mTLS |
+| Pod with no identity | ping and read | ping and read | ping and read | connection reset |
+| Pod with another identity | ping and read | ping and read | ping and read | connection closed through the Service, reset at the pod IP |
+| Pod with the identity of user | ping and read | ping and read | ping and read | connection closed through the Service, reset at the pod IP |
+
+- **Accounts survive a rollout of the Mongo pod.** The volume is the PersistentVolumeClaim `auth-mongo`, 1 GiB, from the default storage class. On k3s, that class is `local-path`. An account made after the move to the volume still signed in after two `kubectl rollout restart deploy/auth-mongo-depl`. Each later rollout of the Mongo pod had an account made just before it, and every account signed in after it. These rollouts were the `proxy` stage, the `allow only auth` stage, the fail-closed test, and the six timed rollbacks.
+- **The first rollout onto the volume starts with an empty database.** An account made before it got 400 at sign-in after it.
+- **The Deployment uses the `Recreate` strategy.** A rolling update would start a second mongod on the same data directory while the first one holds it.
+- **Deleting the claim deletes the accounts.** The reclaim policy of `local-path` is `Delete`. A rollout keeps the claim.
+- **auth reconnects to a new Mongo pod without a restart.** auth kept 0 restarts through every rollout of the Mongo pod.
+- Before the change, `db.currentOp({$all: true})` showed one client from outside the pod. It had three `nodejs|Mongoose` connections from the IP of the auth pod.
+- At every stage, sign-up and sign-in through the ingress, the notifications event, the rules on port 3001, the rules on Redis and on the two other Mongo instances, and the rules on `/metrics` of auth worked. Both events of each sign-up reached the event log within 1 second. The Prometheus target stayed `up` with no error.
+- **auth connects at startup through the policies.** After a restart at stage `allow only auth`, auth logged `Connected to Kafka` 53 ms and `Connected to MongoDB` 88 ms after `Starting up...`, with no restarts. The restart waited until the Kafka pods were ready with unchanged restart counts for 60 seconds. A new sign-up reached the event log within 1 second.
+- **The port fails closed.** With no proxy in the Mongo pod, every caller was refused. A pod with no identity got `ECONNREFUSED`. The other probes got a closed connection. Every sign-in failed, and auth did not restart. After the proxy came back, every account signed in.
+- **auth answers sign-in with 400 while Mongo is unreachable.** Its error handler logged `MongoServerSelectionError` and returned 400, a client error. This pair does not change that.
+- **`db.currentOp` no longer identifies callers.** Mongo sees only its own proxy, at `127.0.0.6` in stage `proxy` and at `127.0.0.1` after the `Sidecar`. Use `istio_tcp_connections_opened_total` from the Mongo proxy. It counted the connections of auth as `spiffe://cluster.local/ns/default/sa/auth` with `mutual_tls`.
+- mongod logged that it listens on `127.0.0.1` and on its Unix socket.
+- The new proxy used 31.0 MiB of anonymous memory and 18.3 MiB of page cache. With the full stack, 465 MB of 7.8 GB stayed available.
+
+### How to roll back the sixth pair
+
+This pair has no credential, so each rollback lets every pod read and change the accounts again. Times are from the command to the first `ping` for a pod with no identity, through `auth-mongo-srv`. Each range covers three runs. During each run, an account made just before the run signed in about every 0.5 seconds. All 10 or 11 sign-ins of each run returned 200, and auth did not restart. After each run, the stage `allow only auth` was applied again, and every account signed in.
+
+- **To open the port, 0.48 to 0.53 seconds:** run `kubectl delete authorizationpolicy/auth-mongo peerauthentication/auth-mongo`. Mongo keeps its proxy and its localhost address. The command took 0.08 to 0.13 seconds of that time.
+- **To go back to stage `proxy`, 6.78 to 7.32 seconds:**
+  1. Revert the commit `Allow only auth to reach its Mongo, and refuse plaintext`.
+  2. Apply `infra/k8s/auth-mongo-depl.yaml` and wait for the rollout. If you delete the `Sidecar` first, nothing can reach the old Mongo pod.
+  3. Run `kubectl delete sidecar/auth-mongo authorizationpolicy/auth-mongo peerauthentication/auth-mongo`. `kubectl apply` of older manifests does not delete them.
+
+  The rollout took most of that time. The commands took 6.34 to 7.04 seconds, because `Recreate` stops the old pod before it starts the new one. The accounts stay on the volume.
+- **To remove the volume,** revert the commit `Give the Mongo of auth a volume, so that accounts survive a rollout`, and apply `infra/k8s/auth-mongo-depl.yaml`. Mongo starts with an empty database. `kubectl apply` does not delete the claim, so the accounts stay in it until you run `kubectl delete pvc/auth-mongo`. This rollback was not run.
+
+## Next: the Kafka links
+
+Every link to Mongo and Redis is done. The links that remain are the Kafka links (N6 to N9 and N14), N10, and the ingress links (N11 and N12).
+
+- **Prototype Kafka before you convert a pair.** Five workloads share port 9092. Answer two questions on the test cluster first. Can the Strimzi 0.44.0 brokers and ZooKeeper run with Istio sidecars? Or must Kafka keep its own TLS listener and map the SPIFFE ID in the URI SAN to a Kafka principal?
+- **Check N10 first.** kafka-ui sets a ZooKeeper address that the current kafka-ui source does not read. If that is still true, delete the setting.
 
 ### Why the other links come later
 
