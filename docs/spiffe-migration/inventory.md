@@ -527,6 +527,72 @@ Each rollback lets every pod reach port 9092 again. Delete the policies before y
   kafka-ui has no readiness probe, so `kubectl rollout status` returns before kafka-ui answers. The time is to the first `online` answer from its API.
 - **To remove the proxies of the brokers, 126 seconds:** revert the commit `Give the Kafka brokers and the entity operator a proxy`, apply `infra/kafka/kafka-deployment.yaml`, and wait until the three brokers and the entity operator are ready without `istio-proxy`. Alone, this took 125.8 seconds. The full rollback in the order above took 126.9 seconds, because the roll takes almost all of the time.
 
+## Eighth pair: the ingress links
+
+**Prototyped, not done.** This is links N11 and N12. Nothing in the repo changed. Every stage was rolled back on the test cluster. The plan comes first, then the [results](#results-of-the-ingress-prototype).
+
+### Plan for the ingress links
+
+**Recommendation: give ingress-nginx and client proxies, make nginx dial the Service, and then require the identity of ingress-nginx on port 3000.** The prototype did this, and every browser path kept working.
+
+1. **A proxy in ingress-nginx.** Add the pod label `sidecar.istio.io/inject: 'true'` through the Helm value `controller.podLabels`. ingress-nginx is installed from the quick start, so this is not a manifest in the repo. Document the value in the README.
+2. **The annotation `nginx.ingress.kubernetes.io/service-upstream: 'true'` on `infra/k8s/ingress-srv.yaml`.** Without it, the proxy changes nothing (see the results). `upstream-vhost` is not needed, and the Ingress does not need to be split.
+3. **A proxy in client**, with the pod label in `infra/k8s/client-depl.yaml`.
+4. **A VirtualService for the host `example-app.com`** that routes to `ingress-nginx-controller.ingress-nginx.svc.cluster.local` port 80. Without it, N12 stays plaintext.
+5. **The policies.** STRICT on all of auth, user and client. On port 3000, allow only `cluster.local/ns/ingress-nginx/sa/ingress-nginx`, and keep the rules for `/metrics` (prometheus) and port 3001 (notifications).
+
+Steps 1 to 4 change no answer for any caller. Step 5 depends on steps 1 and 2. **Roll back the policies first**, as with Kafka.
+
+**N12 can be encrypted and attributed, but not refused.** Port 80 of ingress-nginx serves browsers, which have no identity. The proxy of ingress-nginx counts the calls of client as `sa/client`, but nginx forwards them to auth with its own identity. The session cookie stays the only proof of the user. To refuse other callers on N12, client would have to call auth and user directly during server rendering. That is a change to `client/api/build-client.js`, and it was not tested.
+
+### Results of the ingress prototype
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and ingress-nginx 1.15.1 from Helm, with `hostPort` 80 and 443 and the `Recreate` strategy. A lab-only Service with NodePorts 30080 and 30443 stood in for the NodePorts of the quick start. `ig-probe.sh` sent each request through each browser path. A loop on the Mac sent `GET /` with a session cookie and `GET /api/user/:id` every 0.5 to 1 second through hostPort 80, for the whole session.
+
+| Caller to port 3000 | Before | Stage `proxy` | Stage `upstream` | Stage `client proxy` and VirtualService | Stage `strict` |
+|---|---|---|---|---|---|
+| ingress-nginx to auth and user | plaintext | plaintext | mTLS as `sa/ingress-nginx` | mTLS as `sa/ingress-nginx` | mTLS, allowed |
+| ingress-nginx to client | plaintext | plaintext | plaintext | mTLS as `sa/ingress-nginx` | mTLS, allowed |
+| client to ingress-nginx (N12) | plaintext | plaintext | plaintext | mTLS as `sa/client` | mTLS as `sa/client` |
+| Pod with no identity | 200, 401, 500 | same | same | same | connection reset |
+| Pod with another identity, or the identity of user | 200, 401, 500 | same | same | same | 403 |
+| NodePort 31515 of auth (`infra/dev/auth-dev-srv.yaml`) | 200 | not probed | not probed | not probed | connection reset |
+
+The three codes are auth, user and client. client answers a direct call with 500 at every stage, because server rendering then sends `Host: client-srv:3000`, which no ingress rule matches.
+
+- **Every browser path worked at every stage.** These were hostPort 80 from the Mac, hostPort 443, NodePorts 30080 and 30443, `kubectl port-forward` to 443, and the Service on port 80. Each one served the page, `/api/auth/currentuser`, and a page rendered as signed in. Port 443 kept the certificate of nginx and h2. The websocket of `/_next/webpack-hmr` got 101. The admission webhook of ingress-nginx still validated the Ingress.
+- **A proxy in ingress-nginx alone changes nothing on N11.** nginx dials the pod IPs. The proxy has a listener for each Service IP on port 3000, but none for pod IPs, so the traffic leaves through `PassthroughCluster` in plaintext. With `service-upstream`, nginx dials the Service IP, and the listener for that IP routes any Host header (its domain is `*`). The annotation took effect with no failed request in 51.
+- **N12 needs the VirtualService.** The Service of ingress-nginx names its port `http`, so the proxy of client routes port 80 by the Host header. Server rendering sends `Host: example-app.com`, which matched no Service, so it left in plaintext. After the VirtualService, 106 calls in 60 seconds arrived as `sa/client` with `mutual_tls`, and none in plaintext.
+- **nginx no longer sees the address of the browser.** With the proxy, it logged `127.0.0.6` for every browser request. The apps do not use the address. Excluding ports 80 and 443 from capture would keep it, but then a client with a proxy sends mTLS to a port that nginx reads as plaintext. That variant was not run.
+- **The `/metrics` rule of N2 holds.** At stage `strict`, the 23 variants of `/metrics` got a reset for the pod with no identity and 403 for the other two probes, through `auth-srv` and at the pod IP. Prometheus still got the metrics through `auth-srv`. The 11 variants through the ingress gave the same answers as before.
+- **The port 3001 rule of N13 holds.** notifications got 200. The pod with no identity got a reset, and the pod with another identity got 403.
+- **Every earlier check passed at stage `strict`.** These were sign-up, sign-in, the user record, the notifications event, both events in the event log within 1 second, the Prometheus target, and the sign-in of the nine remembered accounts.
+- **Without `service-upstream`, stage `strict` stops the site.** With the annotation removed, every browser request got 502 within 1.6 seconds. With it back, the site answered within 1 second.
+- **The fields that `source_workload` shows can be forged.** `build-client.js` copies every header of the browser into its call to the ingress, including the `x-envoy-peer-metadata` headers that a proxy adds. The proxy of ingress-nginx then credited plaintext calls to `probe-other` and `ingress-nginx-controller`. Only `source_principal` comes from mTLS.
+- **Each rollout of ingress-nginx stops the site, with or without a proxy.** With one replica, `Recreate` and hostPort, the old pod stops before the new one starts. With a proxy, Envoy keeps the port open and answers 503 while nginx is down, where it would otherwise be refused. One run each:
+
+  | Rollout | Rollout time | Failed requests | Longest run of failures |
+  |---|---|---|---|
+  | Add the proxy | 45.7 s | 47 of 96 | 24.7 s |
+  | Restart, with the proxy, at stage `strict` | 48.0 s | 68 of 106 | 40.7 s |
+  | Restart, with the proxy, at stage `strict` | 86.7 s | 78 of 156 | 41.7 s |
+  | Remove the proxy | 34.1 s | 36 of 103 | 23.6 s |
+  | Restart, no proxy (control) | 44.7 s | 64 of 114 | 37.1 s |
+
+  The second restart took longer because the old pod got SIGTERM 31.7 seconds after the command. During each rollout, server rendering also failed while the new pod was not ready, because the Service has no endpoint then, while hostPort already reaches the pod.
+- **A rollout of client lost one request.** Adding its proxy took 6.0 seconds, and removing it took 2.6 seconds. Each lost one server rendering to a 3-second timeout. A restart without a proxy lost four. Next.js in dev mode compiles the page on the first request.
+- **Memory.** The proxy of ingress-nginx used 32.3 MiB of anonymous memory, and the proxy of client used 37.6 MiB. Free memory fell to 40 MB after the ingress proxy started, so kafka-ui and Grafana were scaled to 0 during the work and restored after it.
+
+### How to roll back the ingress links
+
+Each rollback was run once in this order, with the browser loop running, except the first, which was run three times.
+
+- **To open port 3000, 0.58 to 1.46 seconds:** apply the policies of `auth-depl.yaml` and `user-depl.yaml` as committed, and run `kubectl delete authorizationpolicy/client peerauthentication/client`. The time runs from the command to the first 200 for a pod with no identity. The commands took 0.30 to 1.20 seconds. No browser request failed.
+- **To remove the VirtualService,** run `kubectl delete virtualservice/example-app`. N12 goes back to plaintext. No browser request failed.
+- **To remove the proxy of client,** remove the label and wait for the rollout, 2.6 seconds. One server rendering timed out.
+- **To remove `service-upstream`,** remove the annotation. No browser request failed. Do this only after port 3000 is open again.
+- **To remove the proxy of ingress-nginx,** remove the label and wait for the rollout, 34.1 seconds. The site failed from 7.2 to 33.0 seconds after the command, as in any rollout of ingress-nginx.
+
 ### Why the other links come later
 
 | Pair | Why it is not next |
