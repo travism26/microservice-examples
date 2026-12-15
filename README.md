@@ -56,6 +56,10 @@ Now I will be looking into implementing some of the system designs that [bytebyt
      - Istio 1.31 needs Kubernetes 1.32 to 1.37. On 1.33 or later, Strimzi 0.44.0 does not start until you run `kubectl set env deployment/strimzi-cluster-operator STRIMZI_KUBERNETES_VERSION="major=1,minor=33"` with your minor version ([Strimzi issue 11386](https://github.com/strimzi/strimzi-kafka-operator/issues/11386)).
      - The first `--set` lowers the memory request from 2 GB, so that istiod fits on a laptop. The second starts the proxy before the app container.
      - Only pods with the label `sidecar.istio.io/inject: 'true'` get a proxy and an identity.
+   - Give ingress-nginx a proxy, after Istio is installed
+     - `helm upgrade ingress-nginx ingress-nginx --repo https://kubernetes.github.io/ingress-nginx -n ingress-nginx --reuse-values --set-string 'controller.podLabels.sidecar\.istio\.io/inject=true'`
+     - If you installed ingress-nginx from the YAML manifest, add the same label to the pod template of the Deployment `ingress-nginx-controller`.
+     - The site is down for up to a minute while the controller restarts.
 2. Edit hosts file to add the domain name
    - `sudo nano /etc/hosts`
    - Add the following line: `127.0.0.1 example-app.com`

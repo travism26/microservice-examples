@@ -4,6 +4,7 @@ metadata:
   name: ingress-service
   annotations:
     nginx.ingress.kubernetes.io/use-regex: 'true'
+    nginx.ingress.kubernetes.io/service-upstream: 'true' # Dial the Service, so the proxy of ingress-nginx sends mTLS
 spec:
   ingressClassName: nginx
   rules:
