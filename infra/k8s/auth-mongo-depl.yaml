@@ -3,12 +3,25 @@ kind: ServiceAccount
 metadata:
   name: auth-mongo
 ---
+# Holds the accounts, so that they survive a rollout of the Mongo pod.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: auth-mongo
+spec:
+  accessModes: ['ReadWriteOnce']
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: auth-mongo-depl
 spec:
   replicas: 1
+  strategy:
+    type: Recreate # Two mongod processes cannot open the same data directory
   selector:
     matchLabels:
       app: auth-mongo
@@ -22,6 +35,13 @@ spec:
       containers:
         - image: mongo:7.0.50
           name: auth-mongo
+          volumeMounts:
+            - name: data
+              mountPath: /data/db
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: auth-mongo
 ---
 apiVersion: v1
 kind: Service
