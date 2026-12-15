@@ -290,7 +290,20 @@ This is link N5. It is the recommended next pair.
 - **It needs two new proxies.** eventlogger has no proxy, so it has no identity yet. Give eventlogger its proxy first, and check that it still reads `system-events` from Kafka.
 - **eventlogger exits when Mongo is unreachable at startup** (`eventlogger/src/index.ts`), and Kubernetes restarts it. Expect restarts if a policy refuses the link when the pod starts.
 
-**Decide first what happens to the data.** `eventlogger-mongo-depl.yaml` has no volume, so each rollout that replaces the pod erases the event log. Add a volume first, or accept the loss on a development cluster.
+**Decision: accept the loss of the event log.** `eventlogger-mongo-depl.yaml` has no volume, so each rollout that replaces the pod erases the event log. That loss is acceptable on a development cluster, so this pair adds no volume. Add a volume before you apply this pair to a cluster whose event log you need.
+
+### Results of the fourth pair
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and `mongo:7.0.50`. Each cell is the answer to `mongosh` with a `ping` and a count of `eventlogger.systemevents`, through the Service and straight to the pod IP. The pod with the identity of user runs as `sa/user`. It shows that a valid identity from another pair gets no access here.
+
+| Caller | Before |
+|---|---|
+| Pod with no identity | ping and read |
+| Pod with another identity | ping and read |
+| Pod with the identity of user | ping and read |
+
+- Before the change, `db.currentOp({$all: true})` showed one client from outside the pod. It had three `nodejs|Mongoose` connections from the IP of the eventlogger pod.
+- To see an event reach the event log, sign up and sign in with a new account through the ingress. auth publishes `user_signup` and `user_signin` to `system-events`. Then run `db.systemevents.find({username: '<email>'})` with `mongosh` in the Mongo container. Both events arrived within 1 second.
 
 ### Why the other links come later
 
