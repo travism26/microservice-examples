@@ -16,6 +16,7 @@ spec:
     metadata:
       labels:
         app: user-mongo
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
       serviceAccountName: user-mongo
       automountServiceAccountToken: false
@@ -33,5 +34,6 @@ spec:
   ports:
     - name: db # This is just for logging purposes
       protocol: TCP
+      appProtocol: tcp
       port: 27017
       targetPort: 27017
