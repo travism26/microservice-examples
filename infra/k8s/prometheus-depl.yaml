@@ -35,6 +35,7 @@ spec:
     metadata:
       labels:
         app: prometheus
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
       serviceAccountName: prometheus
       automountServiceAccountToken: false

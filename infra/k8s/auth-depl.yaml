@@ -16,6 +16,7 @@ spec:
     metadata:
       labels:
         app: auth
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
       serviceAccountName: auth
       automountServiceAccountToken: false

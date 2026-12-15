@@ -382,8 +382,8 @@ F3  auth/src/test/setup.ts:73
 F8  common/src/middlewares/current-user.ts:36
 F8  common/test/current-user.test.js:20
 F1  infra/istio/injector-configmap.yaml:434,436,439,443,446,450,462,519,536,539,541,552,554,556,557,558,726,728,731,735,738,746,787,799,802,804,807,808,809,1065,1068,1072,1075,1083,1116,1120,1158,1170,1173,1175,1184,1185,1186,1418,1419,1425,1454,1461,1462,1463,1742,1744,1747,1751,1754,1762,1797,1806,1807,1808,1872,1934
-S1  infra/k8s/auth-depl.yaml:26,28,30
-F8  infra/k8s/auth-depl.yaml:31,35
+S1  infra/k8s/auth-depl.yaml:27,29,31
+F8  infra/k8s/auth-depl.yaml:32,36
 S6  infra/k8s/grafana-depl.yaml:44,46-47,49,51-52
 F8  infra/k8s/user-depl.yaml:27,31
 U2  infra/kong_gateway(NOT_WORKING)/kong_hybrid-notworking/README.md:17
