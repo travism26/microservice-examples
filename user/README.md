@@ -8,11 +8,27 @@ Here are some of the routes that I plan on implementing for the user service:
 
 | Route             | Method | Body                                  | Goal                      |
 |-------------------|--------|---------------------------------------|---------------------------|
-| `/api/users`      | GET    | None                                  | Retrieve all users        |
-| `/api/users/:id`  | GET    | None                                  | Retrieve a single user    |
-| `/api/users`      | POST   | `{ "name": "string", "email": "string" }` | Create a new user         |
+| `/api/user/:id`   | GET    | None                                  | Retrieve the caller's own record |
 | `/api/users/:id`  | PUT    | `{ "name": "string", "email": "string" }` | Update an existing user   |
 | `/api/users/:id`  | DELETE | None                                  | Delete an existing user   |
+
+# Internal route
+
+The service also listens on port 3001, on localhost only. The Istio proxy in the pod receives the request and passes it on. The ingress does not route to that port, so only pods in the cluster can reach it.
+
+| Route                 | Method | Goal                           |
+|-----------------------|--------|--------------------------------|
+| `/internal/users/:id` | GET    | Retrieve any user record by ID |
+
+Only the identity `spiffe://cluster.local/ns/default/sa/notifications` can call it. The proxy checks the certificate of the caller against the `AuthorizationPolicy` and `PeerAuthentication` in `infra/k8s/user-depl.yaml`:
+
+- A caller with no identity cannot connect.
+- A caller with another identity gets a 403.
+- An unknown ID gets a 404.
+
+The app does not check its caller. If you delete the `AuthorizationPolicy`, any pod with an identity can read every user record.
+
+Older versions used a static key. After user and notifications run without it, delete it with `kubectl delete secret user-internal-api-key`.
 
 # Build and push the Docker image
 - Build the Docker image

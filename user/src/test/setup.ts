@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'crypto';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
@@ -17,7 +18,8 @@ jest.mock('../redis-client');
 // and put this function in there and import it in all the test files
 // but this is a better approach as it is a global function
 declare global {
-  var signin: () => string[];
+  var signin: (id?: string) => string[];
+  var sessionCookie: (token: string) => string[];
 }
 
 // this is a global function that is called before all tests are run
@@ -25,9 +27,16 @@ declare global {
 // this is to ensure that the test suite is connected to the same database
 // as the express app
 
+// auth holds the private key. This service only ever sees the public key.
+const { publicKey, privateKey } = generateKeyPairSync('ec', {
+  namedCurve: 'P-256',
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+});
+
 let mongo: any;
 beforeAll(async () => {
-  process.env.JWT_KEY = 'asdfasdf';
+  process.env.JWT_PUBLIC_KEY = publicKey;
   mongo = await MongoMemoryServer.create();
   const mongoUri = mongo.getUri();
 
@@ -55,14 +64,18 @@ afterAll(async () => {
   await mongoose.connection.close();
 });
 
-global.signin = () => {
+global.signin = (id = new mongoose.Types.ObjectId().toHexString()) => {
   const payload = {
-    id: new mongoose.Types.ObjectId().toHexString(),
+    id,
     email: 'test@test.com',
   };
   // Create the JWT!
-  const token = jwt.sign(payload, process.env.JWT_KEY!);
+  return global.sessionCookie(
+    jwt.sign(payload, privateKey, { algorithm: 'ES256' })
+  );
+};
 
+global.sessionCookie = (token) => {
   // Build session Object. { jwt: MY_JWT }
   const session = { jwt: token };
 

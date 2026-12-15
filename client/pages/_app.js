@@ -23,9 +23,6 @@ AppComponent.getInitialProps = async (appContext) => {
   const pageProps = appContext.Component.getInitialProps
     ? await appContext.Component.getInitialProps(appContext.ctx)
     : {};
-  console.log('pageProps: ', pageProps);
-
-  console.log('data: ', data);
   return {
     pageProps,
     ...data,

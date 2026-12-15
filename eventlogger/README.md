@@ -39,19 +39,7 @@
 [auth] Producer found
 [auth] Event published to topic system-events
 [eventlogger] Message received: system-events / system-events-group
-[eventlogger] SystemEventsConsumer - onMessage() -> Event data: {
-[eventlogger]   eventId: 'event-1721724815015',
-[eventlogger]   timestamp: '2024-07-23T08:53:35.015Z',
-[eventlogger]   eventType: 'user_signup',
-[eventlogger]   userId: '669f6f8eb9c848d5e1c3bb8d',
-[eventlogger]   username: 'test2@test.com',
-[eventlogger]   sourceIp: '192.168.65.3',
-[eventlogger]   eventDescription: 'User created',
-[eventlogger]   serviceName: 'auth-service',
-[eventlogger]   severityLevel: 'INFO',
-[eventlogger]   applicationVersion: '1.0.0',
-[eventlogger]   additionalMetadata: { userAgent: 'PostmanRuntime/7.40.0' }
-[eventlogger] }
+[eventlogger] SystemEventsConsumer - onMessage() -> Event: event-1721724815015
 [eventlogger] Saving event: event-1721724815015
 [eventlogger] Event saved successfully
 [auth] User signed in and JWT generated
@@ -59,19 +47,7 @@
 [auth] Producer found
 [auth] Event published to topic system-events
 [eventlogger] Message received: system-events / system-events-group
-[eventlogger] SystemEventsConsumer - onMessage() -> Event data: {
-[eventlogger]   eventId: 'event-1721724824749',
-[eventlogger]   timestamp: '2024-07-23T08:53:44.749Z',
-[eventlogger]   eventType: 'user_signin',
-[eventlogger]   userId: '669f6c40b9c848d5e1c3bb89',
-[eventlogger]   username: 'test@test.com',
-[eventlogger]   sourceIp: '192.168.65.3',
-[eventlogger]   eventDescription: 'User signed in',
-[eventlogger]   serviceName: 'auth-service',
-[eventlogger]   severityLevel: 'INFO',
-[eventlogger]   applicationVersion: '1.0.0',
-[eventlogger]   additionalMetadata: { userAgent: 'PostmanRuntime/7.40.0' }
-[eventlogger] }
+[eventlogger] SystemEventsConsumer - onMessage() -> Event: event-1721724824749
 [eventlogger] Saving event: event-1721724824749
 [eventlogger] Event saved successfully
 ```

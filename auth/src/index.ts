@@ -7,8 +7,12 @@ import { kafkaWrapper } from './kafka-wrapper';
 const start = async () => {
   console.log('Starting up...');
 
-  if (!process.env.JWT_KEY) {
-    throw new Error('JWT_KEY must be defined');
+  if (!process.env.JWT_PRIVATE_KEY) {
+    throw new Error('JWT_PRIVATE_KEY must be defined');
+  }
+
+  if (!process.env.JWT_PUBLIC_KEY) {
+    throw new Error('JWT_PUBLIC_KEY must be defined');
   }
 
   if (!process.env.MONGO_URI) {
@@ -45,12 +49,8 @@ const start = async () => {
     );
   }
 
-  try {
-    await mongoose.connect(process.env.MONGO_URI);
-    console.log('Connected to MongoDB');
-  } catch (err) {
-    console.error('Error connecting to MongoDB:', err);
-  }
+  await mongoose.connect(process.env.MONGO_URI);
+  console.log('Connected to MongoDB');
 
   // const shutdown = async () => {
   //   console.log('Shutting down...');
@@ -69,4 +69,9 @@ const start = async () => {
   });
 };
 
-start();
+start().catch((err) => {
+  // ts-node-dev keeps running after an uncaught error, so exit explicitly.
+  // Kubernetes then restarts the pod.
+  console.error('Error starting up:', err);
+  process.exit(1);
+});

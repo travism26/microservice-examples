@@ -31,6 +31,14 @@ build:
         manual:
           - dest: .
             src: 'src/**/*.ts'
+    - image: travism26/microservice-notifications
+      context: notifications
+      docker:
+        dockerfile: Dockerfile
+      sync:
+        manual:
+          - dest: .
+            src: 'src/**/*.ts'
     - image: travism26/microservice-client
       context: client
       docker:

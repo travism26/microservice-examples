@@ -1,3 +1,8 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eventlogger
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,6 +17,8 @@ spec:
       labels:
         app: eventlogger
     spec:
+      serviceAccountName: eventlogger
+      automountServiceAccountToken: false
       containers:
         - name: eventlogger
           image: travism26/microservice-eventlogger # Change this to your dockerhub username / image name
@@ -20,25 +27,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            - name: JWT_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: jwt-secret
-                  key: JWT_KEY
             - name: MONGO_URI
               value: 'mongodb://eventlogger-mongo-srv:27017/eventlogger'
             - name: KAFKA_BROKER
               value: 'systems-kafka-cluster-kafka-bootstrap:9092' # Update with your broker address and port
-            # - name: KAFKA_USER
-            #   valueFrom:
-            #     secretKeyRef:
-            #       name: my-kafka-user-secret # Updated to match your secret name
-            #       key: username
-            # - name: KAFKA_PASSWORD
-            #   valueFrom:
-            #     secretKeyRef:
-            #       name: my-kafka-user-secret # Updated to match your secret name
-            #       key: password
 ---
 apiVersion: v1
 kind: Service

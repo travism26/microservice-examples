@@ -1,3 +1,8 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: user
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -11,16 +16,19 @@ spec:
     metadata:
       labels:
         app: user
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
+      serviceAccountName: user
+      automountServiceAccountToken: false
       containers:
         - name: user
           image: travism26/microservice-user # Change this to your dockerhub username / image name
           env:
-            - name: JWT_KEY
+            - name: JWT_PUBLIC_KEY
               valueFrom:
-                secretKeyRef:
-                  name: jwt-secret
-                  key: JWT_KEY
+                configMapKeyRef:
+                  name: jwt-public-key
+                  key: JWT_PUBLIC_KEY
             - name: MONGO_URI
               value: 'mongodb://user-mongo-srv:27017/user'
             - name: KAFKA_CLIENT_ID
@@ -31,16 +39,6 @@ spec:
               value: 'systems-kafka-cluster-kafka-bootstrap:9092' # Update with your broker address and port
             - name: REDIS_HOST
               value: 'user-redis-srv'
-            # - name: KAFKA_USER
-            #   valueFrom:
-            #     secretKeyRef:
-            #       name: my-kafka-user-secret # Updated to match your secret name
-            #       key: username
-            # - name: KAFKA_PASSWORD
-            #   valueFrom:
-            #     secretKeyRef:
-            #       name: my-kafka-user-secret # Updated to match your secret name
-            #       key: password
 ---
 apiVersion: v1
 kind: Service
@@ -54,3 +52,61 @@ spec:
       protocol: TCP
       port: 3000
       targetPort: 3000
+    - name: user-internal
+      protocol: TCP
+      appProtocol: http
+      port: 3001
+      targetPort: 3001
+---
+# The app listens for internal requests on localhost only, so without the proxy
+# nothing can reach port 3001.
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: user
+spec:
+  workloadSelector:
+    labels:
+      app: user
+  ingress:
+    - port:
+        number: 3001
+        protocol: HTTP
+        name: http-internal
+      defaultEndpoint: 127.0.0.1:3001
+---
+# Any pod can reach port 3000. Only notifications can reach port 3001.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: user
+spec:
+  selector:
+    matchLabels:
+      app: user
+  action: ALLOW
+  rules:
+    - to:
+        - operation:
+            ports: ['3000']
+    - from:
+        - source:
+            principals: ['cluster.local/ns/default/sa/notifications']
+      to:
+        - operation:
+            ports: ['3001']
+---
+# Port 3001 refuses plaintext. Port 3000 accepts it, because ingress-nginx is not in the mesh.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: user
+spec:
+  selector:
+    matchLabels:
+      app: user
+  mtls:
+    mode: PERMISSIVE
+  portLevelMtls:
+    3001:
+      mode: STRICT

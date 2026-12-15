@@ -16,7 +16,7 @@ I am planning on creating a nodejs project that will be a good starting point fo
 
 - [Kafka UI](http://localhost:30007/) This endpoint is only available when you run: `kubectl apply -f infra/kafka`. The deployment is in the kafka-ui.yaml file.
 - [Prometheus](http://localhost:30090/graph) This endpoint is only available when you run start the deployment `skaffold dev`. The deployment is in the `prometheus-depl.yaml` file.
-- [Grafana](http://localhost:30008/) This endpoint is only available when you run start the deployment `skaffold dev`. The deployment is in the `grafana-depl.yaml` file.
+- [Grafana](http://localhost:30008/) This endpoint is only available when you run start the deployment `skaffold dev`. The deployment is in the `grafana-depl.yaml` file. Sign in at `http://localhost:30008/3000/login` with the login from `grafana-admin-secret`.
 
 # Currently working on
 
@@ -42,10 +42,20 @@ Now I will be looking into implementing some of the system designs that [bytebyt
 
 1. Clone the repository
    - Create secrets for the service:
-     - `kubectl create secret generic jwt-secret --from-literal=JWT_KEY=asdasd`
+     - Create the key pair for the session tokens with the commands in [auth/README.md](auth/README.md#create-the-keys-for-the-session-tokens). auth and user do not start without it.
+     - `kubectl create secret generic grafana-admin-secret --from-literal=admin-user=admin --from-literal=admin-password='<choose-a-password>'`
+     - Replace `<choose-a-password>` with your own value. Grafana does not start without this secret.
    - Install the kafka operator
      - `helm repo add strimzi https://strimzi.io/charts/`
-     - `helm install my-kafka-operator strimzi/strimzi-kafka-operator`
+     - `helm install my-kafka-operator strimzi/strimzi-kafka-operator --version 0.44.0`
+     - Keep this version. Strimzi 0.45.0 removed Kafka 3.7.0, and 0.46.0 removed ZooKeeper. The manifests in `infra/kafka` use both.
+   - Install Istio
+     - `helm repo add istio https://blob.istio.io/istio-release/charts`
+     - `helm install istio-base istio/base --version 1.31.5 -n istio-system --create-namespace`
+     - `helm install istiod istio/istiod --version 1.31.5 -n istio-system --set resources.requests.memory=256Mi --set env.ENABLE_NATIVE_SIDECARS=true --wait`
+     - Istio 1.31 needs Kubernetes 1.32 to 1.37. On 1.33 or later, Strimzi 0.44.0 does not start until you run `kubectl set env deployment/strimzi-cluster-operator STRIMZI_KUBERNETES_VERSION="major=1,minor=33"` with your minor version ([Strimzi issue 11386](https://github.com/strimzi/strimzi-kafka-operator/issues/11386)).
+     - The first `--set` lowers the memory request from 2 GB, so that istiod fits on a laptop. The second starts the proxy before the app container.
+     - Only pods with the label `sidecar.istio.io/inject: 'true'` get a proxy and an identity.
 2. Edit hosts file to add the domain name
    - `sudo nano /etc/hosts`
    - Add the following line: `127.0.0.1 example-app.com`
@@ -70,8 +80,6 @@ strimzi-cluster-operator-97fd6b494-76kxf   1/1     Running   6 (20m ago)   2d
 k apply -f infra/kafka/kafka-deployment.yaml
 kafka.kafka.strimzi.io/systems-kafka-cluster created
 configmap/kafka-metrics created
-kafkauser.kafka.strimzi.io/my-kafka-user created
-secret/my-kafka-user-secret created
 ```
 
 ### Now you should see the kafka pods running

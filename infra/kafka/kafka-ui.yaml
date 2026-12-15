@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: kafka-ui
-          image: provectuslabs/kafka-ui:latest
+          image: provectuslabs/kafka-ui:v0.7.2
           ports:
             - containerPort: 8080
           env:
@@ -27,18 +27,6 @@ spec:
               value: 'systems-kafka-cluster-kafka-bootstrap:9092' # Strimzi Kafka bootstrap service
             - name: KAFKA_CLUSTERS_0_ZOOKEEPER
               value: 'systems-kafka-cluster-zookeeper-client:2181' # Strimzi Zookeeper client service
-            - name: KAFKA_CLUSTERS_0_AUTHENTICATION
-              value: 'SCRAM-SHA-512'
-            - name: KAFKA_CLUSTERS_0_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: my-kafka-user-secret
-                  key: username
-            - name: KAFKA_CLUSTERS_0_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: my-kafka-user-secret
-                  key: password
 
 ---
 apiVersion: v1

@@ -24,18 +24,18 @@ export const currentUser = (
   res: Response,
   next: NextFunction
 ) => {
-  // if the jwt is not null, we will try to verify it
-  // if it is not valid, we will send back null
-  // if it is valid, we will send back the payload
+  // if there is a jwt, we will try to verify it
+  // if it is valid, we will set req.currentUser to its payload
+  // if it is not valid, the person counts as signed out
   if (!req.session?.jwt) {
     return next();
   }
 
   try {
-    const payload = jwt.verify(
-      req.session.jwt,
-      process.env.JWT_KEY!
-    ) as UserPayload;
+    // auth signs with the private key, so this key can verify but not sign
+    const payload = jwt.verify(req.session.jwt, process.env.JWT_PUBLIC_KEY!, {
+      algorithms: ['ES256'],
+    }) as UserPayload;
 
     // we are going to modify the existing req object
     // by adding the currentUser property to it
@@ -44,7 +44,7 @@ export const currentUser = (
     // in other middlewares
     req.currentUser = payload;
   } catch (err) {
-    res.send({ currentUser: null });
+    // leave req.currentUser unset, so requireAuth answers with a 401
   }
 
   next();

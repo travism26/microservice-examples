@@ -1,5 +1,10 @@
 ---
 apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+---
+apiVersion: v1
 kind: ConfigMap
 metadata:
   name: prometheus-config
@@ -31,9 +36,11 @@ spec:
       labels:
         app: prometheus
     spec:
+      serviceAccountName: prometheus
+      automountServiceAccountToken: false
       containers:
         - name: prometheus
-          image: prom/prometheus:latest
+          image: prom/prometheus:v3.17.0
           args:
             - '--config.file=/etc/prometheus/prometheus.yml'
           ports:
