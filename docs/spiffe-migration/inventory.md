@@ -246,6 +246,17 @@ This is link N4. It is the recommended next pair.
 
 **Decide first what happens to the data.** `user-mongo-depl.yaml` has no volume, so each rollout that replaces the pod erases every user record. On the test cluster, a restart of the Deployment took the count from 11 to 0. Accounts in auth-mongo survive, but their user records do not come back, because the sign-up events were already consumed. Add a volume first, or accept the loss on a development cluster.
 
+### Results of the third pair
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and `mongo:7.0.50`. Each cell is the answer to `mongosh` with a `ping` and a count of `user.users`, through the Service and straight to the pod IP.
+
+| Caller | Before |
+|---|---|
+| Pod with no identity | ping and read |
+| Pod with another identity | ping and read |
+
+- Before the change, `db.currentOp({$all: true})` showed one client from outside the pod. It had three `nodejs|Mongoose` connections from the IP of the user pod.
+
 ### Why the other links come later
 
 | Pair | Why it is not first |
