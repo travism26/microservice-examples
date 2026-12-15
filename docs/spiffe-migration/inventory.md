@@ -8,8 +8,8 @@ Some items were fixed after that tag. Their text starts with **Fixed** and keeps
 
 - **No workload authenticates to another with a static secret.** notifications used to send `USER_INTERNAL_API_KEY` (S8) to user. Istio now gives notifications an SVID, user accepts only that identity on port 3001, and the key is gone. The key was added on purpose, so that the migration had a live secret to retire. At `v1.0-handwritten` no such secret existed. The Kafka credential was defined and injected, but nothing checked it, and it is now deleted.
 - **The JWT signing key is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in. At `v1.0-handwritten`, three services shared the key `JWT_KEY`. Now only auth holds a signing key, `JWT_PRIVATE_KEY`.
-- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The Mongo of eventlogger accepts only the identity of eventlogger (N5). The Mongo of auth, Kafka, and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
-- **Four pairs are done. Convert `prometheus` to `auth` next.** See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), and the [next pair](#next-pair-prometheus-to-auth).
+- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The Mongo of eventlogger accepts only the identity of eventlogger (N5). Only the identity of prometheus can read `/metrics` on auth (N2). The Mongo of auth, Kafka, and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
+- **Five pairs are done. Give auth-mongo a volume, then convert `auth` to `auth-mongo` next.** See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), the [fifth pair](#fifth-pair-prometheus-to-auth), and the [next pair](#next-pair-auth-to-auth-mongo).
 
 ## How to rerun the check
 
@@ -92,12 +92,12 @@ Kong paths in this table are relative to `infra/kong_gateway(NOT_WORKING)/`.
 
 ## Unauthenticated links between workloads
 
-Each link below accepts any caller that can reach the port, except four. N1 and N4 accept only the identity of user, N5 accepts only the identity of eventlogger, and N13 accepts only the identity of notifications. No NetworkPolicy exists in the repo.
+Each link below accepts any caller that can reach the port, except five. N1 and N4 accept only the identity of user, N5 accepts only the identity of eventlogger, and N13 accepts only the identity of notifications. On N2, only the identity of prometheus can read `/metrics`. No NetworkPolicy exists in the repo.
 
 | Link | Caller to receiver | Port | What crosses it | Evidence |
 |---|---|---|---|---|
 | N1 | user to user-redis | 6379 | Cached user records. **Fixed:** they cross over mTLS, and only the identity of user can connect. See [the results](#results-of-the-second-pair). | `user/src/redis-client.ts:11-13`, `user/src/routes/index.ts:16,69`, and the policies in `infra/k8s/user-redis-depl.yaml` |
-| N2 | prometheus to auth | 3000, `/metrics` | Process and login metrics | `infra/k8s/prometheus-depl.yaml:13-16`, `auth/src/routes/metrics.ts:34` |
+| N2 | prometheus to auth | 3000, `/metrics` | Process and login metrics. **Fixed:** they cross over mTLS, and only the identity of prometheus can read them. See [the results](#results-of-the-fifth-pair). | `infra/k8s/prometheus-depl.yaml:13-16`, `auth/src/routes/metrics.ts:34`, and the policies in `infra/k8s/auth-depl.yaml` |
 | N3 | auth to auth-mongo | 27017 | Accounts and password hashes | `infra/k8s/auth-depl.yaml:24-25`, `auth/src/index.ts:49` |
 | N4 | user to user-mongo | 27017 | User records. **Fixed:** they cross over mTLS, and only the identity of user can connect. See [the results](#results-of-the-third-pair). | `infra/k8s/user-depl.yaml:24-25`, `user/src/index.ts:33`, and the policies in `infra/k8s/user-mongo-depl.yaml` |
 | N5 | eventlogger to eventlogger-mongo | 27017 | Event log. **Fixed:** it crosses over mTLS, and only the identity of eventlogger can connect. See [the results](#results-of-the-fourth-pair). | `infra/k8s/eventlogger-depl.yaml:28-29`, `eventlogger/src/index.ts:46`, and the policies in `infra/k8s/eventlogger-mongo-depl.yaml` |
@@ -329,23 +329,83 @@ This pair has no credential, so each rollback lets every pod read and change the
 
 The second rollback replaces the Mongo pod, so it erases the event log.
 
-## Next pair: prometheus to auth
+## Fifth pair: prometheus to auth
 
-This is link N2. It is the recommended next pair.
+**Done** with Istio sidecars. The rest of this section is the plan that was followed, the change that a prototype forced, then the [results](#results-of-the-fifth-pair).
+
+This is link N2. At the start, it had no credential. Prometheus scraped `auth-srv:3000/metrics` in plaintext every 5 seconds.
 
 - **It has one caller and low impact.** Only `infra/k8s/prometheus-depl.yaml` scrapes `auth-srv:3000`. A failure stops the login metrics, if the rule is correct.
-- **It needs two new proxies.** Neither auth nor prometheus has a proxy yet.
-- **Port 3000 must keep accepting plaintext.** ingress-nginx is not in the mesh, and it sends sign-in and sign-up to port 3000. Copy the `PERMISSIVE` mode of `infra/k8s/user-depl.yaml`. Then allow `/metrics` only from `sa/prometheus`, and allow every other path from any caller. A plaintext caller has no principal, so it cannot match the `/metrics` rule. This design is not tested.
+- **It needs two new proxies.** Neither auth nor prometheus had a proxy.
+- **Port 3000 must keep accepting plaintext.** ingress-nginx is not in the mesh, and it sends sign-in and sign-up to port 3000. A plaintext caller has no principal, so it cannot match a rule that names one.
 - **A mistake in the path rule can block sign-in.** Test encoded and mixed-case variants of `/metrics`, because ingress-nginx sent an encoded traversal to user.
 - **auth loses events when Kafka is down at its start.** After auth gets its proxy, check that a sign-up still reaches the event log.
 
+### The planned path rule leaked the metrics
+
+The plan was to allow `/metrics` only from `sa/prometheus`, and every other path from any caller, with `notPaths: ['/metrics']`. A prototype on the test cluster refuted it.
+
+Express matches a route without regard to case, and with an optional trailing slash. It serves the metrics at `/metrics/`, `/Metrics`, `/METRICS`, and `/METRICS/`. The `paths` match of an AuthorizationPolicy is exact and case-sensitive. Those paths matched "every other path", so a pod with no identity got the metrics through the Service and at the pod IP.
+
+The policy in `infra/k8s/auth-depl.yaml` is an allowlist instead:
+
+- `/metrics` is allowed from `cluster.local/ns/default/sa/prometheus`.
+- `/api/auth/*` is allowed from any caller. The ingress sends only these paths to auth.
+- Every other path gets `403 RBAC: access denied` from the proxy.
+
+### Results of the fifth pair
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5. `auth-paths.sh` asked each caller for 23 variants of `/metrics`, through `auth-srv` and at the pod IP. It also sent 11 variants through the ingress. A cell says "metrics" when the body held `process_cpu_user_seconds_total`.
+
+| Caller | Before | Stage `proxy` | Stage `allow only prometheus` |
+|---|---|---|---|
+| prometheus, through `auth-srv` | metrics, plaintext | metrics, mTLS | metrics, mTLS |
+| Pod with no identity | metrics | metrics | 403 for every variant |
+| Pod with another identity | metrics | metrics | 403 for every variant |
+| Pod with the identity of user | metrics | metrics | 403 for every variant |
+| ingress-nginx | no variant reached the metrics | no variant reached the metrics | no variant reached the metrics |
+
+- **Before the change, six variants returned the metrics.** They were `/metrics`, `/metrics/`, `/Metrics`, `/METRICS`, `/METRICS/`, and `/metrics?x=1`.
+- **The proxy of auth normalizes the path before the policy and Express see it.** It decodes an encoded letter such as `%6d`, and it resolves `.` and `..` segments. With the proxy, `/%6detrics` and `/api/auth/../../metrics` also returned the metrics at stage `proxy`. The proxy keeps the case and the trailing slash. It does not decode `%2f`.
+- **Two variants pass the policy and get a 404.** `/api/auth/..%2f..%2fmetrics` and `/api/auth/%2e%2e%2f%2e%2e%2fmetrics` start with `/api/auth/`, so the policy allows them. Express does not decode `%2f`, so no route matches them.
+- **Nothing sent through the ingress reached the metrics, at any stage.** ingress-nginx decodes and normalizes the path before it picks a route. Every traversal to `/metrics` went to client, and `..%252f` got a 404 from auth.
+- **Prometheus gets the metrics only through `auth-srv`.** At the pod IP, its proxy sends plaintext, and the policy refuses it. The scrape target is `auth-srv:3000`, so the scrape is not affected.
+- **A path with other case under `/api/auth/` is refused.** ingress-nginx matches `/api/auth/` without regard to case, and so does Express. `/API/AUTH/currentuser` now gets a 403 through the ingress. The client sends lowercase paths.
+- At every stage, sign-up and sign-in through the ingress, the notifications event, the rules on port 3001, and the rules on Redis and on the two Mongo instances worked. Both events of each sign-up reached the event log within 1 second. The Prometheus target stayed `up` with no error, and `login_success_total` grew with each sign-in.
+- **The proxy of auth counted the scrapes as `spiffe://cluster.local/ns/default/sa/prometheus` with `mutual_tls`.** It counted the requests from the ingress with `connection_security_policy="none"`.
+- **auth connects at startup through the policies.** After a restart at stage `allow only prometheus`, auth logged `Connected to Kafka` 14 ms and `Connected to MongoDB` 36 ms after `Starting up...`, with no restarts. Its proxy passes both connections in plaintext, because neither destination has a proxy. Each restart of auth waited until the Kafka pods were ready with unchanged restart counts for 60 seconds. During the start of the cluster, Kafka restarted twice after its pods looked ready.
+- **A new policy does not apply to connections that are already open.** Envoy keeps an open connection on the old filter chain until it drains. A pod with its own proxy held open connections to auth, and it got the metrics for 5 seconds after the policy was applied, at one request per second. A new connection was refused within 1 second. Wait a minute after a change to a policy before you test it.
+- **Port 3000 fails open.** With the proxy removed from auth and both policies still in the cluster, every probe got the metrics through the Service and at the pod IP. Express listens on all addresses, and only the proxy checks the caller. Sign-in and the event log kept working. Port 3000 of user is the same. To make the port fail closed, auth would listen on `127.0.0.1`, and a `Sidecar` would send inbound traffic there, as on port 3001 of user. Then a missing proxy would also stop sign-in. This pair does not do that.
+- The proxy of auth used 34.9 MiB of anonymous memory, and the proxy of prometheus used 31.7 MiB.
+
+### How to roll back the fifth pair
+
+This pair has no credential, so a rollback lets every pod read the metrics again. Times are from the command to the first `/metrics` with metrics for a pod with no identity, through `auth-srv`. The range covers three runs. During each run, a client signed in through the ingress about every 0.5 seconds. Every sign-in returned 200, auth did not restart, and Prometheus kept scraping.
+
+- **To go back to stage `proxy`, 0.52 to 1.04 seconds:**
+  1. Revert the commit `Allow only Prometheus to read the metrics of auth`.
+  2. Apply `infra/k8s/auth-depl.yaml`. The Deployment does not change, so no pod restarts.
+  3. Run `kubectl delete authorizationpolicy/auth peerauthentication/auth`. `kubectl apply` of older manifests does not delete them.
+
+  The commands took 0.35 to 0.77 seconds of that time.
+- **To remove the proxies,** revert the commit `Give auth and prometheus proxies, so that Prometheus scrapes auth over mTLS`, and apply `infra/k8s/auth-depl.yaml` and `infra/k8s/prometheus-depl.yaml`. This restarts auth and prometheus. Restart auth only when Kafka is stable, because auth loses events when Kafka is down at its start. This rollback was not timed.
+
+## Next pair: auth to auth-mongo
+
+This is link N3. It is the recommended next pair.
+
+- **It needs one new proxy.** auth has a proxy now.
+- **It repeats the method of the Mongo pairs.** Mongo is plain TCP with one caller in the repo and its own port. Only `infra/k8s/auth-depl.yaml` names `auth-mongo-srv`. Copy the policies in `infra/k8s/eventlogger-mongo-depl.yaml`.
+- **Add a volume first, in its own commit.** `auth-mongo-depl.yaml` has no volume, so each rollout that replaces the Mongo pod erases every account, and each person must sign up again. The earlier Mongo pairs accepted their data loss. This one should not. Check that an account survives a rollout before you add the proxy.
+- **A failure stops sign-in and sign-up.** auth exits when it cannot reach Mongo at startup.
+
 ### Why the other links come later
 
-| Pair | Why it is not first |
+| Pair | Why it is not next |
 |---|---|
 | auth and user | They have no direct link. Each would convert its own link to Kafka. |
 | auth, user, eventlogger, or notifications to Kafka (N6 to N8, N14) | This is the most valuable target, because a forged event creates users. It is also the hardest. Five workloads share port 9092. Kafka's default principal comes from the certificate subject, and a SPIFFE ID is in the URI SAN. With Istio ambient mode, the NetworkPolicy that Strimzi generates may block port 15008. |
-| auth to auth-mongo (N3) | It has one caller, like Redis. But a failure stops sign-in and sign-up. auth-mongo has no volume, so a rollout erases every account, and each person must sign up again. Add a volume first. |
+| ingress-nginx to auth, user, and client (N11) | While ingress-nginx is outside the mesh, port 3000 of auth and user must accept plaintext, and it fails open without the proxy. A proxy in ingress-nginx would change the path of all browser traffic. |
 
 ### Decision: Istio with sidecars
 
