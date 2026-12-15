@@ -25,6 +25,12 @@ spec:
           type: persistent-claim
           size: 1Gi
           deleteClaim: false
+    template:
+      pod:
+        metadata:
+          labels:
+            sidecar.istio.io/inject: 'true' # Gives each broker its SPIFFE identity
+  # ZooKeeper must not get a proxy. It checks each peer's hostname against its certificate, and behind a proxy every peer comes from 127.0.0.6, so the quorum fails.
   zookeeper:
     replicas: 3
     storage:
@@ -34,6 +40,11 @@ spec:
   entityOperator:
     topicOperator: {}
     userOperator: {}
+    template:
+      pod:
+        metadata:
+          labels:
+            sidecar.istio.io/inject: 'true' # Gives the operators a SPIFFE identity. They reach the brokers on port 9091, outside the policy
 ---
 apiVersion: v1
 kind: ConfigMap
