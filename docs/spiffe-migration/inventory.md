@@ -8,8 +8,8 @@ Some items were fixed after that tag. Their text starts with **Fixed** and keeps
 
 - **No workload authenticates to another with a static secret.** notifications used to send `USER_INTERNAL_API_KEY` (S8) to user. Istio now gives notifications an SVID, user accepts only that identity on port 3001, and the key is gone. The key was added on purpose, so that the migration had a live secret to retire. At `v1.0-handwritten` no such secret existed. The Kafka credential was defined and injected, but nothing checked it, and it is now deleted.
 - **The JWT signing key is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in. At `v1.0-handwritten`, three services shared the key `JWT_KEY`. Now only auth holds a signing key, `JWT_PRIVATE_KEY`.
-- **The rest of the migration adds identity to open links.** Redis accepts only the identity of user (N1). Mongo, Kafka, and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
-- **`notifications` to `user` is done. Convert `user` to `user-redis` next.** See the [first pair](#recommended-first-pair-notifications-to-user) and the [next pair](#next-pair-user-to-user-redis).
+- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The other Mongo links, Kafka, and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
+- **Three pairs are done. Convert `eventlogger` to `eventlogger-mongo` next.** See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), and the [next pair](#next-pair-eventlogger-to-eventlogger-mongo).
 
 ## How to rerun the check
 
@@ -92,14 +92,14 @@ Kong paths in this table are relative to `infra/kong_gateway(NOT_WORKING)/`.
 
 ## Unauthenticated links between workloads
 
-Each link below accepts any caller that can reach the port, except two. N1 accepts only the identity of user, and N13 accepts only the identity of notifications. No NetworkPolicy exists in the repo.
+Each link below accepts any caller that can reach the port, except three. N1 and N4 accept only the identity of user, and N13 accepts only the identity of notifications. No NetworkPolicy exists in the repo.
 
 | Link | Caller to receiver | Port | What crosses it | Evidence |
 |---|---|---|---|---|
 | N1 | user to user-redis | 6379 | Cached user records. **Fixed:** they cross over mTLS, and only the identity of user can connect. See [the results](#results-of-the-second-pair). | `user/src/redis-client.ts:11-13`, `user/src/routes/index.ts:16,69`, and the policies in `infra/k8s/user-redis-depl.yaml` |
 | N2 | prometheus to auth | 3000, `/metrics` | Process and login metrics | `infra/k8s/prometheus-depl.yaml:13-16`, `auth/src/routes/metrics.ts:34` |
 | N3 | auth to auth-mongo | 27017 | Accounts and password hashes | `infra/k8s/auth-depl.yaml:24-25`, `auth/src/index.ts:49` |
-| N4 | user to user-mongo | 27017 | User records | `infra/k8s/user-depl.yaml:24-25`, `user/src/index.ts:33` |
+| N4 | user to user-mongo | 27017 | User records. **Fixed:** they cross over mTLS, and only the identity of user can connect. See [the results](#results-of-the-third-pair). | `infra/k8s/user-depl.yaml:24-25`, `user/src/index.ts:33`, and the policies in `infra/k8s/user-mongo-depl.yaml` |
 | N5 | eventlogger to eventlogger-mongo | 27017 | Event log | `infra/k8s/eventlogger-depl.yaml:28-29`, `eventlogger/src/index.ts:46` |
 | N6 | auth to Kafka, producer | 9092 | `system-events` and `auth-service.USER_SIGNUP` | `auth/src/index.ts:26-34`, `auth/src/routes/signup.ts:57,74`, `signin.ts:73` |
 | N7 | user to Kafka, consumer | 9092 | `auth-service.USER_SIGNUP` | `user/src/index.ts:24-32` |
@@ -236,26 +236,61 @@ This pair has no credential, so each rollback lets every pod read and write the 
 
 The second rollback replaces the Redis pod, so it empties the cache.
 
-## Next pair: user to user-mongo
+## Third pair: user to user-mongo
 
-This is link N4. It is the recommended next pair.
+**Done** with Istio sidecars. The rest of this section is the plan that was followed, then the [results](#results-of-the-third-pair).
+
+This is link N4. At the start, it had no credential. Mongoose connects to `mongodb://user-mongo-srv:27017/user` with no password and no TLS.
+
+Evidence for this pair:
 
 - **It needs one new proxy.** user already has a proxy and an identity. The other Mongo links each need two.
-- **It repeats a proven method.** Mongo is plain TCP with one caller in the repo and its own port, as Redis was. `mongod --bind_ip 127.0.0.1` should make it fail closed. That is not tested yet.
-- **The data is worth protecting.** Mongo holds the records that the Redis cache copied. Today any pod can read or change them.
+- **It repeats a proven method.** Mongo is plain TCP with one caller in the repo and its own port, as Redis was.
+- **The data is worth protecting.** Mongo holds the records that the Redis cache copied. Before the change, any pod could read or change them.
 
-**Decide first what happens to the data.** `user-mongo-depl.yaml` has no volume, so each rollout that replaces the pod erases every user record. On the test cluster, a restart of the Deployment took the count from 11 to 0. Accounts in auth-mongo survive, but their user records do not come back, because the sign-up events were already consumed. Add a volume first, or accept the loss on a development cluster.
+**Decision: accept the loss of the records.** `user-mongo-depl.yaml` has no volume, so each rollout that replaces the pod erases every user record. On the test cluster, a restart of the Deployment took the count from 11 to 0. Accounts in auth-mongo survive, but their user records do not come back, because the sign-up events were already consumed. That loss is acceptable on a development cluster, so this pair adds no volume. After each rollout, sign up with a new account to test. Add a volume before you apply this pair to a cluster whose records you need.
 
 ### Results of the third pair
 
 Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and `mongo:7.0.50`. Each cell is the answer to `mongosh` with a `ping` and a count of `user.users`, through the Service and straight to the pod IP.
 
-| Caller | Before |
-|---|---|
-| Pod with no identity | ping and read |
-| Pod with another identity | ping and read |
+| Caller | Before | Stage `proxy` | Stage `allow only user` |
+|---|---|---|---|
+| user | allowed, plaintext | allowed, mTLS | allowed, mTLS |
+| Pod with no identity | ping and read | ping and read | connection reset |
+| Pod with another identity | ping and read | ping and read | connection closed through the Service, reset at the pod IP |
 
 - Before the change, `db.currentOp({$all: true})` showed one client from outside the pod. It had three `nodejs|Mongoose` connections from the IP of the user pod.
+- At every stage, sign-up, sign-in, the notifications event, the rules on port 3001, and the rules on Redis worked. The first `GET /api/user/:id` read Mongo, and the second logged the cache hit.
+- **`mongod --bind_ip 127.0.0.1` works with the `mongo:7.0.50` entrypoint.** The entrypoint adds `--bind_ip_all` only when the arguments have no bind option. mongod logged that it listens on `127.0.0.1` and on its Unix socket.
+- **The port fails closed.** With no proxy in the Mongo pod, every caller was refused, including user. A pod with no identity got `ECONNREFUSED`. user returned 400 for a record that was not in the cache, after the 30-second server selection timeout of the driver. user did not restart, and it reached Mongo again when the proxy came back.
+- **user connects at startup through the policies.** After a restart at stage `allow only user`, user logged `Connected to MongoDB` 21 ms after `Starting up...`, with no restarts. For the next 26 seconds the routes returned 503, because the Kafka consumer of user was joining its group.
+- **`db.currentOp` no longer identifies callers.** Mongo sees only its own proxy, at `127.0.0.6` in stage `proxy` and at `127.0.0.1` after the `Sidecar`. Use `istio_tcp_connections_opened_total` from the Mongo proxy. It counted the connections of user as `spiffe://cluster.local/ns/default/sa/user` with `mutual_tls`.
+- Each rollout that replaced the Mongo pod erased the user records, as expected.
+- The proxy of Mongo used about 35 MiB. On 2026-12-14 the tag `mongo:7.0.50` pointed to `sha256:3210401160ca092340cc794e2c26a428032b9b7b17cefc96a7e347d894bb1e02`.
+
+### How to roll back the third pair
+
+This pair has no credential, so each rollback lets every pod read and change the user records again. Times are from the command to the first `ping` for a pod with no identity. Each range covers three runs. During each run, user sent `GET /api/user/:id` about every 0.1 seconds for an account with no user record. A 404 is not cached, so each request read Mongo. Every request returned 404, and user did not restart.
+
+- **To open the port, 0.45 to 0.49 seconds:** run `kubectl delete authorizationpolicy/user-mongo peerauthentication/user-mongo`. Mongo keeps its proxy and its localhost address.
+- **To go back to stage `proxy`, 4.7 to 5.2 seconds:**
+  1. Revert the commit `Allow only user to reach its Mongo, and refuse plaintext`.
+  2. Apply `infra/k8s/user-mongo-depl.yaml` and wait for the rollout. If you delete the `Sidecar` first, nothing can reach the old Mongo pod.
+  3. Run `kubectl delete sidecar/user-mongo authorizationpolicy/user-mongo peerauthentication/user-mongo`. `kubectl apply` of older manifests does not delete them.
+
+The second rollback replaces the Mongo pod, so it erases every user record.
+
+## Next pair: eventlogger to eventlogger-mongo
+
+This is link N5. It is the recommended next pair.
+
+- **It repeats the method of the last two pairs.** Mongo is plain TCP with one caller in the repo and its own port. Only `eventlogger-depl.yaml` names `eventlogger-mongo-srv`. Copy the policies in `infra/k8s/user-mongo-depl.yaml`.
+- **A failure reaches no person.** No ingress route and no other service calls eventlogger. Sign-up, sign-in, and the routes of user do not depend on it.
+- **It needs two new proxies.** eventlogger has no proxy, so it has no identity yet. Give eventlogger its proxy first, and check that it still reads `system-events` from Kafka.
+- **eventlogger exits when Mongo is unreachable at startup** (`eventlogger/src/index.ts`), and Kubernetes restarts it. Expect restarts if a policy refuses the link when the pod starts.
+
+**Decide first what happens to the data.** `eventlogger-mongo-depl.yaml` has no volume, so each rollout that replaces the pod erases the event log. Add a volume first, or accept the loss on a development cluster.
 
 ### Why the other links come later
 
@@ -263,8 +298,8 @@ Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and `mongo:7.0.50
 |---|---|
 | auth and user | They have no direct link. Each would convert its own link to Kafka. |
 | auth, user, eventlogger, or notifications to Kafka (N6 to N8, N14) | This is the most valuable target, because a forged event creates users. It is also the hardest. Five workloads share port 9092. Kafka's default principal comes from the certificate subject, and a SPIFFE ID is in the URI SAN. With Istio ambient mode, the NetworkPolicy that Strimzi generates may block port 15008. |
-| prometheus to auth (N2) | It has one caller and low impact. But `/metrics` shares port 3000 with sign-in traffic, so the rule must match a path. A mistake can block sign-in. It is a good pair after user-mongo. |
-| Mongo links (N3 to N5) | Each has one caller, like Redis. But a failure stops sign-in or loses writes, and a rollout erases the data, because no Mongo pod has a volume. Start with [user-mongo](#next-pair-user-to-user-mongo). |
+| prometheus to auth (N2) | It has one caller and low impact. But `/metrics` shares port 3000 with sign-in traffic, so the rule must match a path. A mistake can block sign-in. It is a good pair after eventlogger-mongo. |
+| auth to auth-mongo (N3) | It has one caller, like Redis. But a failure stops sign-in and sign-up. auth-mongo has no volume, so a rollout erases every account, and each person must sign up again. Add a volume first. |
 
 ### Decision: Istio with sidecars
 
