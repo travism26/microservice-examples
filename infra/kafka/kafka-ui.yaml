@@ -25,8 +25,6 @@ spec:
               value: 'systems-kafka-cluster'
             - name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS
               value: 'systems-kafka-cluster-kafka-bootstrap:9092' # Strimzi Kafka bootstrap service
-            - name: KAFKA_CLUSTERS_0_ZOOKEEPER
-              value: 'systems-kafka-cluster-zookeeper-client:2181' # Strimzi Zookeeper client service
 
 ---
 apiVersion: v1

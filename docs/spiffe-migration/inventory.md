@@ -105,7 +105,7 @@ Each link below accepts any caller that can reach the port, except six. N1 and N
 | N7 | user to Kafka, consumer | 9092 | `auth-service.USER_SIGNUP` | `user/src/index.ts:24-32` |
 | N8 | eventlogger to Kafka, consumer | 9092 | `system-events` | `eventlogger/src/index.ts:35-43` |
 | N9 | kafka-ui to Kafka | 9092 | All topics, read and write | `infra/kafka/kafka-ui.yaml:26-27` |
-| N10 | kafka-ui to ZooKeeper, configured | 2181 | Nothing confirmed. The current kafka-ui source has no such property. | `infra/kafka/kafka-ui.yaml:28-29` |
+| N10 | kafka-ui to ZooKeeper, configured | 2181 | Nothing. **Fixed: the setting is deleted.** The jar of `provectuslabs/kafka-ui:v0.7.2` has no ZooKeeper client and no ZooKeeper property. On a k3s test cluster, kafka-ui held no connection to port 2181, and the only clients of ZooKeeper were the three brokers. Without the setting, kafka-ui still showed the cluster online with 3 brokers and the same topics. | `infra/kafka/kafka-ui.yaml:28-29` at `v1.0-handwritten` |
 | N11 | ingress-nginx to auth, user, and client | 3000 | All browser traffic | `infra/k8s/ingress-srv.yaml:13-33` |
 | N12 | client to ingress-nginx, during server rendering | 80 | The browser's request headers, with the session cookie | `client/api/build-client.js:11-15`, `client/pages/_app.js:16` |
 | N13 | notifications to user | 3001, `/internal/users/:id` | User records, over mTLS. At first they crossed in plaintext, with the API key S8. | `notifications/src/user-client.ts`, `user/src/internal-app.ts`, and the policies in `infra/k8s/user-depl.yaml` |
