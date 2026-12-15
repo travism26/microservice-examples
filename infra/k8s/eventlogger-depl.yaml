@@ -16,6 +16,7 @@ spec:
     metadata:
       labels:
         app: eventlogger
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
       serviceAccountName: eventlogger
       automountServiceAccountToken: false
