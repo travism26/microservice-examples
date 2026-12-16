@@ -3,12 +3,25 @@ kind: ServiceAccount
 metadata:
   name: auth-mongo
 ---
+# Holds the accounts, so that they survive a rollout of the Mongo pod.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: auth-mongo
+spec:
+  accessModes: ['ReadWriteOnce']
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: auth-mongo-depl
 spec:
   replicas: 1
+  strategy:
+    type: Recreate # Two mongod processes cannot open the same data directory
   selector:
     matchLabels:
       app: auth-mongo
@@ -16,12 +29,21 @@ spec:
     metadata:
       labels:
         app: auth-mongo
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
       serviceAccountName: auth-mongo
       automountServiceAccountToken: false
       containers:
         - image: mongo:7.0.50
           name: auth-mongo
+          args: ['--bind_ip', '127.0.0.1'] # Only the proxy in this pod can connect
+          volumeMounts:
+            - name: data
+              mountPath: /data/db
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: auth-mongo
 ---
 apiVersion: v1
 kind: Service
@@ -33,5 +55,52 @@ spec:
   ports:
     - name: db # This is just for logging purposes
       protocol: TCP
+      appProtocol: tcp
       port: 27017
       targetPort: 27017
+---
+# Mongo listens on localhost only, so without the proxy nothing can reach port 27017.
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: auth-mongo
+spec:
+  workloadSelector:
+    labels:
+      app: auth-mongo
+  ingress:
+    - port:
+        number: 27017
+        protocol: TCP
+        name: tcp-mongo
+      defaultEndpoint: 127.0.0.1:27017
+---
+# Only auth can reach Mongo. The proxy closes the connection of any other caller.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: auth-mongo
+spec:
+  selector:
+    matchLabels:
+      app: auth-mongo
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ['cluster.local/ns/default/sa/auth']
+      to:
+        - operation:
+            ports: ['27017']
+---
+# Mongo refuses plaintext.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: auth-mongo
+spec:
+  selector:
+    matchLabels:
+      app: auth-mongo
+  mtls:
+    mode: STRICT
