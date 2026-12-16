@@ -16,6 +16,7 @@ spec:
     metadata:
       labels:
         app: auth
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
       serviceAccountName: auth
       automountServiceAccountToken: false
@@ -54,3 +55,37 @@ spec:
       protocol: TCP
       port: 3000
       targetPort: 3000
+---
+# Only Prometheus can read /metrics. Any caller can reach /api/auth/, and every other path is refused.
+# Express matches /METRICS and /metrics/ as /metrics, so a rule that allows "every path except /metrics" leaks them.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: auth
+spec:
+  selector:
+    matchLabels:
+      app: auth
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ['cluster.local/ns/default/sa/prometheus']
+      to:
+        - operation:
+            paths: ['/metrics']
+    - to:
+        - operation:
+            paths: ['/api/auth/*']
+---
+# Port 3000 accepts plaintext, because ingress-nginx is not in the mesh. A plaintext caller has no principal.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: auth
+spec:
+  selector:
+    matchLabels:
+      app: auth
+  mtls:
+    mode: PERMISSIVE
