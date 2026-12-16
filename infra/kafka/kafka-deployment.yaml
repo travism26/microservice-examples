@@ -25,6 +25,12 @@ spec:
           type: persistent-claim
           size: 1Gi
           deleteClaim: false
+    template:
+      pod:
+        metadata:
+          labels:
+            sidecar.istio.io/inject: 'true' # Gives each broker its SPIFFE identity
+  # ZooKeeper must not get a proxy. It checks each peer's hostname against its certificate, and behind a proxy every peer comes from 127.0.0.6, so the quorum fails.
   zookeeper:
     replicas: 3
     storage:
@@ -34,6 +40,55 @@ spec:
   entityOperator:
     topicOperator: {}
     userOperator: {}
+    template:
+      pod:
+        metadata:
+          labels:
+            sidecar.istio.io/inject: 'true' # Gives the operators a SPIFFE identity. They reach the brokers on port 9091, outside the policy
+---
+# Port 9092 of the brokers refuses plaintext. Other ports stay PERMISSIVE, because the cluster operator has no proxy.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: kafka
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      strimzi.io/name: systems-kafka-cluster-kafka
+  mtls:
+    mode: PERMISSIVE
+  portLevelMtls:
+    9092:
+      mode: STRICT
+---
+# Only these five services can reach port 9092. The proxy closes the connection of any other caller.
+# Any of them can still write any topic. Only Kafka ACLs could stop that.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: kafka
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      strimzi.io/name: systems-kafka-cluster-kafka
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/default/sa/auth
+              - cluster.local/ns/default/sa/user
+              - cluster.local/ns/default/sa/eventlogger
+              - cluster.local/ns/default/sa/notifications
+              - cluster.local/ns/default/sa/kafka-ui
+      to:
+        - operation:
+            ports: ['9092']
+    - to: # Strimzi's own TLS listeners, used by the brokers and the operators
+        - operation:
+            notPorts: ['9092']
 ---
 apiVersion: v1
 kind: ConfigMap

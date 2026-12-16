@@ -8,8 +8,8 @@ Some items were fixed after that tag. Their text starts with **Fixed** and keeps
 
 - **No workload authenticates to another with a static secret.** notifications used to send `USER_INTERNAL_API_KEY` (S8) to user. Istio now gives notifications an SVID, user accepts only that identity on port 3001, and the key is gone. The key was added on purpose, so that the migration had a live secret to retire. At `v1.0-handwritten` no such secret existed. The Kafka credential was defined and injected, but nothing checked it, and it is now deleted.
 - **The JWT signing key is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in. At `v1.0-handwritten`, three services shared the key `JWT_KEY`. Now only auth holds a signing key, `JWT_PRIVATE_KEY`.
-- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The Mongo of eventlogger accepts only the identity of eventlogger (N5). The Mongo of auth accepts only the identity of auth (N3). Only the identity of prometheus can read `/metrics` on auth (N2). Kafka and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
-- **Six pairs are done. Prototype the Kafka links next.** See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), the [fifth pair](#fifth-pair-prometheus-to-auth), the [sixth pair](#sixth-pair-auth-to-auth-mongo), and [what comes next](#next-the-kafka-links).
+- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The Mongo of eventlogger accepts only the identity of eventlogger (N5). The Mongo of auth accepts only the identity of auth (N3). Only the identity of prometheus can read `/metrics` on auth (N2). Only auth, user, eventlogger, notifications and kafka-ui can reach port 9092 of Kafka (N6 to N9 and N14). The ingress links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
+- **Seven pairs are done.** The seventh converted the five Kafka links at once, with proxies on the brokers and one policy on port 9092. See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), the [fifth pair](#fifth-pair-prometheus-to-auth), the [sixth pair](#sixth-pair-auth-to-auth-mongo), the [Kafka links](#seventh-pair-the-kafka-links), and [what comes next](#why-the-other-links-come-later).
 
 ## How to rerun the check
 
@@ -92,7 +92,7 @@ Kong paths in this table are relative to `infra/kong_gateway(NOT_WORKING)/`.
 
 ## Unauthenticated links between workloads
 
-Each link below accepts any caller that can reach the port, except six. N1 and N4 accept only the identity of user, N3 accepts only the identity of auth, N5 accepts only the identity of eventlogger, and N13 accepts only the identity of notifications. On N2, only the identity of prometheus can read `/metrics`. No NetworkPolicy exists in the repo.
+Each link below accepts any caller that can reach the port, except eleven. N1 and N4 accept only the identity of user, N3 accepts only the identity of auth, N5 accepts only the identity of eventlogger, and N13 accepts only the identity of notifications. N6 to N9 and N14 share port 9092, which accepts only the identities of auth, user, eventlogger, notifications and kafka-ui. On N2, only the identity of prometheus can read `/metrics`. No NetworkPolicy exists in the repo.
 
 | Link | Caller to receiver | Port | What crosses it | Evidence |
 |---|---|---|---|---|
@@ -101,21 +101,21 @@ Each link below accepts any caller that can reach the port, except six. N1 and N
 | N3 | auth to auth-mongo | 27017 | Accounts and password hashes. **Fixed:** they cross over mTLS, and only the identity of auth can connect. See [the results](#results-of-the-sixth-pair). | `infra/k8s/auth-depl.yaml:24-25`, `auth/src/index.ts:49`, and the policies in `infra/k8s/auth-mongo-depl.yaml` |
 | N4 | user to user-mongo | 27017 | User records. **Fixed:** they cross over mTLS, and only the identity of user can connect. See [the results](#results-of-the-third-pair). | `infra/k8s/user-depl.yaml:24-25`, `user/src/index.ts:33`, and the policies in `infra/k8s/user-mongo-depl.yaml` |
 | N5 | eventlogger to eventlogger-mongo | 27017 | Event log. **Fixed:** it crosses over mTLS, and only the identity of eventlogger can connect. See [the results](#results-of-the-fourth-pair). | `infra/k8s/eventlogger-depl.yaml:28-29`, `eventlogger/src/index.ts:46`, and the policies in `infra/k8s/eventlogger-mongo-depl.yaml` |
-| N6 | auth to Kafka, producer | 9092 | `system-events` and `auth-service.USER_SIGNUP` | `auth/src/index.ts:26-34`, `auth/src/routes/signup.ts:57,74`, `signin.ts:73` |
-| N7 | user to Kafka, consumer | 9092 | `auth-service.USER_SIGNUP` | `user/src/index.ts:24-32` |
-| N8 | eventlogger to Kafka, consumer | 9092 | `system-events` | `eventlogger/src/index.ts:35-43` |
-| N9 | kafka-ui to Kafka | 9092 | All topics, read and write | `infra/kafka/kafka-ui.yaml:26-27` |
-| N10 | kafka-ui to ZooKeeper, configured | 2181 | Nothing confirmed. The current kafka-ui source has no such property. | `infra/kafka/kafka-ui.yaml:28-29` |
+| N6 | auth to Kafka, producer | 9092 | `system-events` and `auth-service.USER_SIGNUP`. **Fixed:** they cross over mTLS, and only five identities can reach port 9092. See [the results](#results-of-the-kafka-links). | `auth/src/index.ts:26-34`, `auth/src/routes/signup.ts:57,74`, `signin.ts:73`, and the policies in `infra/kafka/kafka-deployment.yaml` |
+| N7 | user to Kafka, consumer | 9092 | `auth-service.USER_SIGNUP`. **Fixed:** it crosses over mTLS, and only five identities can reach port 9092. See [the results](#results-of-the-kafka-links). | `user/src/index.ts:24-32`, and the policies in `infra/kafka/kafka-deployment.yaml` |
+| N8 | eventlogger to Kafka, consumer | 9092 | `system-events`. **Fixed:** it crosses over mTLS, and only five identities can reach port 9092. See [the results](#results-of-the-kafka-links). | `eventlogger/src/index.ts:35-43`, and the policies in `infra/kafka/kafka-deployment.yaml` |
+| N9 | kafka-ui to Kafka | 9092 | All topics, read and write. **Fixed:** they cross over mTLS, and only five identities can reach port 9092. See [the results](#results-of-the-kafka-links). kafka-ui runs as its own service account, `kafka-ui`. | `infra/kafka/kafka-ui.yaml:26-27`, and the policies in `infra/kafka/kafka-deployment.yaml` |
+| N10 | kafka-ui to ZooKeeper, configured | 2181 | Nothing. **Fixed: the setting is deleted.** The jar of `provectuslabs/kafka-ui:v0.7.2` has no ZooKeeper client and no ZooKeeper property. On a k3s test cluster, kafka-ui held no connection to port 2181, and the only clients of ZooKeeper were the three brokers. Without the setting, kafka-ui still showed the cluster online with 3 brokers and the same topics. | `infra/kafka/kafka-ui.yaml:28-29` at `v1.0-handwritten` |
 | N11 | ingress-nginx to auth, user, and client | 3000 | All browser traffic | `infra/k8s/ingress-srv.yaml:13-33` |
 | N12 | client to ingress-nginx, during server rendering | 80 | The browser's request headers, with the session cookie | `client/api/build-client.js:11-15`, `client/pages/_app.js:16` |
 | N13 | notifications to user | 3001, `/internal/users/:id` | User records, over mTLS. At first they crossed in plaintext, with the API key S8. | `notifications/src/user-client.ts`, `user/src/internal-app.ts`, and the policies in `infra/k8s/user-depl.yaml` |
-| N14 | notifications to Kafka, consumer | 9092 | `auth-service.USER_SIGNUP` | `notifications/src/events/consumers/user-created-listener.ts` |
+| N14 | notifications to Kafka, consumer | 9092 | `auth-service.USER_SIGNUP`. **Fixed:** it crosses over mTLS, and only five identities can reach port 9092. See [the results](#results-of-the-kafka-links). | `notifications/src/events/consumers/user-created-listener.ts`, and the policies in `infra/kafka/kafka-deployment.yaml` |
 
 **N13 is the only direct HTTP call between services.** auth, user, and eventlogger never call each other. auth reaches user, eventlogger, and notifications only through Kafka.
 
 The ingress routes only to port 3000, so it cannot reach port 3001. A path rule alone would not be enough. On a k3s test cluster, ingress-nginx sent `/internal/users/..%2f..%2fapi%2fuser%2f<id>` to port 3000 of user, because it matches the decoded path and forwards the original one.
 
-user trusts any message on `auth-service.USER_SIGNUP`. Anyone who can reach port 9092 can create user records. A comment at `user/src/events/consumers/user-created-listener.ts:26-30` lists a check of the source service as future work.
+user trusts any message on `auth-service.USER_SIGNUP`. Anyone who can reach port 9092 can create user records. Now only five identities can reach port 9092, but any of them can still write the topic. Only Kafka ACLs could stop that. kafka-ui is also a way in. It has no login and no read-only mode, so any pod that reaches the Service `kafka-ui`, and anyone who reaches NodePort 30007, can produce to the topic through its API. That was not tested. A comment at `user/src/events/consumers/user-created-listener.ts:26-30` lists a check of the source service as future work.
 
 **One bad message on that topic also stops user.** This was seen on a k3s test cluster, and the code is the same at `v1.1-hardened`:
 
@@ -439,24 +439,105 @@ This pair has no credential, so each rollback lets every pod read and change the
   The rollout took most of that time. The commands took 6.34 to 7.04 seconds, because `Recreate` stops the old pod before it starts the new one. The accounts stay on the volume.
 - **To remove the volume,** revert the commit `Give the Mongo of auth a volume, so that accounts survive a rollout`, and apply `infra/k8s/auth-mongo-depl.yaml`. Mongo starts with an empty database. `kubectl apply` does not delete the claim, so the accounts stay in it until you run `kubectl delete pvc/auth-mongo`. This rollback was not run.
 
-## Next: the Kafka links
+## Seventh pair: the Kafka links
 
-Every link to Mongo and Redis is done. The links that remain are the Kafka links (N6 to N9 and N14), N10, and the ingress links (N11 and N12).
+**Done** with Istio sidecars, in three commits. The rest of this section is the plan that was followed, the prototype, then the [results](#results-of-the-kafka-links). The links that remain are the ingress links (N11 and N12).
 
-- **Prototype Kafka before you convert a pair.** Five workloads share port 9092. Answer two questions on the test cluster first. Can the Strimzi 0.44.0 brokers and ZooKeeper run with Istio sidecars? Or must Kafka keep its own TLS listener and map the SPIFFE ID in the URI SAN to a Kafka principal?
-- **Check N10 first.** kafka-ui sets a ZooKeeper address that the current kafka-ui source does not read. If that is still true, delete the setting.
+### Plan for the Kafka links
+
+**Recommendation: give the brokers a proxy, and keep ZooKeeper out of the mesh.** Convert the five links at once with one policy on port 9092. Prototype A below did this on the test cluster, and every client kept working. Prototype B gives finer control, but Strimzi 0.44.0 drops the settings it needs.
+
+1. **Brokers only.** Add the label `sidecar.istio.io/inject: 'true'` to `spec.kafka.template.pod` and `spec.entityOperator.template.pod`. Do not add it to ZooKeeper.
+2. **kafka-ui gets a proxy (N9).** Without one, it is refused once the policy is on.
+3. **The policy.** STRICT mTLS on port 9092 only, and an `ALLOW` that lets only auth, user, eventlogger, notifications and kafka-ui reach port 9092. Other ports must stay open, because the cluster operator has no proxy.
+4. **Then a Kafka-level check, if it is needed.** Istio decides who may connect, but not who may write which topic. The four allowed services can still write `auth-service.USER_SIGNUP`. Only Kafka ACLs on a SPIFFE principal can stop that (prototype B).
+
+**Order and what a failure stops.** One policy covers all callers, so no caller goes first. The broker roll is the risky step.
+
+- A failure of the consumers (user, eventlogger, notifications) stops only their work. Events wait in Kafka. After a restart, eventlogger saved 15 waiting events.
+- A failure of the producer stops sign-up. With ZooKeeper down, sign-up got no answer for 40 seconds. auth loses events when Kafka is down at its start, so restart auth only after `kafka-stable.sh`.
+- **A broker roll can stop eventlogger for good.** In two of three rolls, eventlogger's consumer stopped with `KafkaJSNonRetriableError: Replication-factor is invalid`, right after a broker restarted with an empty broker list. The pod stays `Running` and saves nothing until a restart. One roll was without proxies, so a proxy is not the cause. After each broker roll, check eventlogger.
+- **The port fails open.** A broker with no proxy accepts plaintext from anyone, even with the policy in place. Kafka binds `0.0.0.0`, and Strimzi does not let you change that.
+
+### Results of the Kafka prototype
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and Strimzi 0.44.0. Each probe is a kafkajs 2.2.4 client that lists topics and produces one record. Nothing in the repo changed. Every stage was rolled back.
+
+| Caller to port 9092 | Before | A: proxies on the brokers | A: policy on port 9092 | A: policy, brokers without proxies |
+|---|---|---|---|---|
+| auth | produce ok | produce ok, mTLS | produce ok | produce ok |
+| Pod with the identity `intruder` | produce ok | not probed | `Closed connection` | produce ok |
+| Pod with no identity | produce ok | not probed | `ECONNRESET` | produce ok |
+| kafka-ui, no proxy | online | online, plaintext | topics request fails with 500 | not probed |
+
+- **ZooKeeper cannot run with a proxy.** ZooKeeper checks the hostname of each quorum peer against its certificate. Behind a proxy, each peer seems to come from `127.0.0.6`, and ZooKeeper logged `Certificate for <127.0.0.6> doesn't match any of the subject alternative names`. All three pods lost the quorum. Strimzi does not allow `ssl.*` options, so you cannot turn the check off. Strimzi's own TLS with client certificates already protects ZooKeeper, and no app reaches it.
+- **The brokers and the entity operator run with proxies.** Their roll ended 87 seconds after ZooKeeper recovered. The broker proxies counted mTLS connections from `sa/auth`, `sa/user`, `sa/eventlogger`, `sa/notifications`, the entity operator and the other brokers. Traffic between brokers stayed on Strimzi's TLS inside the mesh.
+- **Every check passed with the policy on.** These checks were sign-up, sign-in, the user record, the notifications event, both events in the event log within 1 second, the rules of the earlier pairs, and the sign-in of every remembered account.
+- **Memory.** Free memory fell to 233 MB with seven proxies, during the ZooKeeper stage. With four proxies, on the brokers and the entity operator, the lowest was 394 MB. The memory of each proxy was not measured.
+
+**Prototype B: a TLS listener that maps the SVID to a Kafka principal.** An Istio SVID has an empty subject. Its only identity is `URI:spiffe://cluster.local/ns/<ns>/sa/<sa>`, it lasts 24 hours, and it is issued by `O=cluster.local`. The probes got their SVID from the proxy through `OUTPUT_CERTS`.
+
+- **Strimzi 0.44.0 drops the settings.** With `authentication: type: custom`, the operator logged `Configuration option ... is forbidden and will be ignored` for `ssl.client.auth`, `ssl.truststore.type`, `ssl.truststore.location` and `ssl.principal.mapping.rules`. Only `principal.builder.class` got through. Every client was then `ANONYMOUS`.
+- **With those lines added by hand, Kafka works as expected.** Reconciliation was paused and the broker ConfigMaps were edited. The stock mapping rule `RULE:^(.*)$/dn=[$1]/` gave every SVID the principal `User:dn=[]`, so mapping rules cannot tell services apart. A 40-line principal builder that reads the URI SAN gave `User:spiffe://cluster.local/ns/default/sa/auth` and `.../sa/intruder`. After an ACL for auth, auth could produce and `intruder` got `Topic authorization failed`. A client with no certificate failed the TLS handshake.
+- **B would need more work.** Every client would need TLS code: the three `kafka-wrapper.ts` files, `notifications/src/index.ts`, and kafka-ui. Clients read certificates only at start, so they would have to load new files before the SVID expires after 24 hours. The broker would need a custom class, and Strimzi would need a supported way to set client authentication. One option is `type: tls` with the Istio CA in place of the clients CA. That was not tested.
+
+**How to roll back prototype A.** Remove the template labels and wait for the roll. Then delete the `PeerAuthentication` and the `AuthorizationPolicy`. The roll took about 2 minutes and 20 seconds. **This order is wrong.** When the conversion was rolled back in this order, auth failed to produce for 61 seconds during the roll. Delete the policies first, as in [how to roll back the Kafka links](#how-to-roll-back-the-kafka-links).
+
+### Results of the Kafka links
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and Strimzi 0.44.0. Each probe is a kafkajs 2.2.4 client that lists topics and produces one record through `systems-kafka-cluster-kafka-bootstrap:9092`. kafka-ui was asked for its cluster status and topics through its own API.
+
+| Caller to port 9092 | Before | Stage `brokers` | Stage `kafka-ui` | Stage `allow five` |
+|---|---|---|---|---|
+| auth | produce ok, plaintext | produce ok, mTLS | produce ok, mTLS | produce ok, mTLS |
+| Pod with the identity `intruder` | produce ok | produce ok, mTLS | produce ok, mTLS | `Closed connection` |
+| Pod with no identity | produce ok | produce ok, plaintext | produce ok, plaintext | `ECONNRESET` |
+| kafka-ui | online, plaintext, as `default` | online, plaintext | online, mTLS as `kafka-ui` | online, mTLS, lists the topics |
+
+- **The five services connect with their own identity.** The broker proxies counted `mutual_tls` connections from `sa/auth`, `sa/user`, `sa/eventlogger`, `sa/notifications` and `sa/kafka-ui`.
+- **Every check passed at each stage, after one restart of eventlogger.** At stage `brokers`, the roll stopped the consumer of eventlogger, and the event log stayed empty until a restart. The checks were sign-up, sign-in, the user record, the notifications event, both events in the event log within 1 second, the rules of the earlier pairs, the Prometheus target, and the sign-in of every remembered account.
+- **Each client connects at startup through the policy.** auth, user, eventlogger, notifications and kafka-ui were restarted at stage `allow five`. Each one connected to Kafka with no restart. notifications joined its consumer group 29 seconds after it started.
+- **The operators still work.** The cluster operator, the topic operator and the user operator reach the brokers on port 9091, which is outside the policy. The proxy of the entity operator gives it an identity but no access that it lacked. With the policy on, a reconciliation of the `Kafka` resource finished in 3 seconds with no errors, and the resource stayed `Ready`.
+- **kafka-ui needed its own service account.** It ran as `default`, which every pod in the namespace can use, so a policy could not tell it apart. The NodePort 30007 still answers a caller with no identity.
+- **Apply the proxies, wait for the roll, then apply the policy.** Clients reach each broker through the headless Service `systems-kafka-cluster-kafka-brokers`. `istioctl proxy-config cluster` shows one `ORIGINAL_DST` cluster for it in each client proxy, with one TLS setting for all brokers. During a roll, some brokers have a proxy and some do not, so some broker gets the wrong TLS setting. A broker with a proxy accepts plaintext only without the policy. Each row below is one roll with auth producing about every 2 seconds:
+
+  | Roll | Policy during the roll | Failed produces | Longest run of failures |
+  |---|---|---|---|
+  | Add the proxies alone (stage `brokers`) | none | 0 of 80 | none |
+  | Add the proxies and the policy in one apply | STRICT | 18 of 94 | 29 seconds |
+  | Roll back the proxies, then delete the policies | STRICT | 32 of 73 | 61 seconds |
+  | Delete the policies, then roll back the proxies | none | 4 of 91 | 2 seconds, two probes |
+
+  The four failures in the last row were `Replication-factor is invalid` and `No brokers in the broker pool`, the errors of a broker that has just restarted. A cluster at `723e57f` that applies the final `kafka-deployment.yaml` in one step gets the outage of the second row. A new cluster starts its brokers with their proxies, so it should not get one. That was not tested.
+- **A broker roll stopped eventlogger at least once in seven.** In the first roll, its consumer stopped with `Replication-factor is invalid` 23 seconds after the apply. After a restart, the waiting events of that sign-up were in the event log. eventlogger was not checked after every roll. In the two rolls with an outage, the consumer crashed with `ECONNRESET`. After the first of those, kafkajs restarted it and it kept saving events. After the second, eventlogger was restarted before it was checked.
+- **ZooKeeper has no proxy.** Its three pods kept 0 restarts through every roll.
+- **Memory.** Each new proxy used 28.3 to 32.6 MiB of anonymous memory. Before the work, only 116 to 139 MB of 7.8 GB was free with no Kafka proxies, because each broker JVM had grown to 0.5 to 0.65 GB in four hours. Grafana was scaled to 0 during the work. The lowest free memory during a roll was 224 MB. With all five proxies and new broker pods, 327 MB was free. After Grafana came back and the two Kafka probe pods were deleted, 365 MB was free.
+
+### How to roll back the Kafka links
+
+Each rollback lets every pod reach port 9092 again. Delete the policies before you roll back the brokers. In the other order, clients are refused until the last broker loses its proxy. Times run from the first command. Each roll of the brokers can stop eventlogger, so check it after each roll.
+
+- **To open port 9092, 0.9 to 12 seconds:** run `kubectl delete authorizationpolicy/kafka peerauthentication/kafka`. The brokers keep their proxies. In three runs, a pod with no identity produced on its first try, 0.86, 1.05 and 11.93 seconds after the command. That time is mostly the start of the probe through `kubectl exec`. The command took 0.11 to 1.89 seconds.
+- **To remove the proxy of kafka-ui, 14.8 seconds in one run.** Open port 9092 first, because kafka-ui without a proxy is refused.
+  1. Revert the commit `Give kafka-ui a proxy and its own service account`.
+  2. Apply `infra/kafka/kafka-ui.yaml`.
+  3. Run `kubectl set serviceaccount deploy/kafka-ui default`. The apply removes `serviceAccountName`, but the API server keeps the old field `serviceAccount` and copies it back. Without this step, kafka-ui keeps running as `kafka-ui`.
+  4. Wait for the rollout, then run `kubectl delete serviceaccount kafka-ui`. If you delete it before step 3, no new kafka-ui pod can start. The test cluster logged `serviceaccount "kafka-ui" not found`.
+
+  kafka-ui has no readiness probe, so `kubectl rollout status` returns before kafka-ui answers. The time is to the first `online` answer from its API.
+- **To remove the proxies of the brokers, 126 seconds:** revert the commit `Give the Kafka brokers and the entity operator a proxy`, apply `infra/kafka/kafka-deployment.yaml`, and wait until the three brokers and the entity operator are ready without `istio-proxy`. Alone, this took 125.8 seconds. The full rollback in the order above took 126.9 seconds, because the roll takes almost all of the time.
 
 ### Why the other links come later
 
 | Pair | Why it is not next |
 |---|---|
 | auth and user | They have no direct link. Each would convert its own link to Kafka. |
-| auth, user, eventlogger, or notifications to Kafka (N6 to N8, N14) | This is the most valuable target, because a forged event creates users. It is also the hardest. Five workloads share port 9092. Kafka's default principal comes from the certificate subject, and a SPIFFE ID is in the URI SAN. With Istio ambient mode, the NetworkPolicy that Strimzi generates may block port 15008. |
+| auth, user, eventlogger, or notifications to Kafka (N6 to N8, N14) | **Done.** See [the results](#results-of-the-kafka-links). The original reason follows. This is the most valuable target, because a forged event creates users. It is also the hardest. Five workloads share port 9092. Kafka's default principal comes from the certificate subject, and a SPIFFE ID is in the URI SAN. With Istio ambient mode, the NetworkPolicy that Strimzi generates may block port 15008. |
 | ingress-nginx to auth, user, and client (N11) | While ingress-nginx is outside the mesh, port 3000 of auth and user must accept plaintext, and it fails open without the proxy. A proxy in ingress-nginx would change the path of all browser traffic. |
 
 ### Decision: Istio with sidecars
 
-The issuer is Istio 1.31.5 in sidecar mode. Only pods with the label `sidecar.istio.io/inject: 'true'` get a proxy and an SVID, so Kafka, Mongo and ingress-nginx stay out of the mesh.
+The issuer is Istio 1.31.5 in sidecar mode. Only pods with the label `sidecar.istio.io/inject: 'true'` get a proxy and an SVID, so a workload joins the mesh only when its manifest asks. ZooKeeper and ingress-nginx stay out.
 
 - **Sidecar and not ambient.** The stage `both` needs the app to know the identity of the caller. A sidecar passes it in the `x-forwarded-client-cert` header. In ambient mode, the app sees it only with an extra waypoint proxy.
 - **Istio and not SPIRE.** With SPIRE alone, user and notifications would load and rotate certificates in code. Redis can match a certificate to a user only by its common name, and a SPIFFE ID is in the URI SAN.

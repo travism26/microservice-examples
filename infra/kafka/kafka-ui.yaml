@@ -1,3 +1,9 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kafka-ui
+  namespace: default
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,7 +20,10 @@ spec:
     metadata:
       labels:
         app: kafka-ui
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
+      serviceAccountName: kafka-ui
+      automountServiceAccountToken: false
       containers:
         - name: kafka-ui
           image: provectuslabs/kafka-ui:v0.7.2
@@ -25,8 +34,6 @@ spec:
               value: 'systems-kafka-cluster'
             - name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS
               value: 'systems-kafka-cluster-kafka-bootstrap:9092' # Strimzi Kafka bootstrap service
-            - name: KAFKA_CLUSTERS_0_ZOOKEEPER
-              value: 'systems-kafka-cluster-zookeeper-client:2181' # Strimzi Zookeeper client service
 
 ---
 apiVersion: v1
