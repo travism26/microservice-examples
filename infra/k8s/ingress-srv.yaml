@@ -4,6 +4,7 @@ metadata:
   name: ingress-service
   annotations:
     nginx.ingress.kubernetes.io/use-regex: 'true'
+    nginx.ingress.kubernetes.io/service-upstream: 'true' # Dial the Service, so the proxy of ingress-nginx sends mTLS
 spec:
   ingressClassName: nginx
   rules:
@@ -31,3 +32,19 @@ spec:
                 name: client-srv
                 port:
                   number: 3000
+---
+# Server rendering in client calls example-app.com, which matches no Service.
+# This sends those calls to ingress-nginx over mTLS, not out in plaintext.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: example-app
+spec:
+  hosts:
+    - example-app.com
+  http:
+    - route:
+        - destination:
+            host: ingress-nginx-controller.ingress-nginx.svc.cluster.local
+            port:
+              number: 80

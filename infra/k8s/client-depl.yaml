@@ -16,6 +16,7 @@ spec:
     metadata:
       labels:
         app: client
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
       serviceAccountName: client
       automountServiceAccountToken: false
@@ -35,3 +36,33 @@ spec:
       protocol: TCP
       port: 3000
       targetPort: 3000
+---
+# Only ingress-nginx can reach port 3000.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: client
+spec:
+  selector:
+    matchLabels:
+      app: client
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ['cluster.local/ns/ingress-nginx/sa/ingress-nginx']
+      to:
+        - operation:
+            ports: ['3000']
+---
+# Port 3000 refuses plaintext.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: client
+spec:
+  selector:
+    matchLabels:
+      app: client
+  mtls:
+    mode: STRICT

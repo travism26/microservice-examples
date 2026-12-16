@@ -75,7 +75,7 @@ spec:
         name: http-internal
       defaultEndpoint: 127.0.0.1:3001
 ---
-# Any pod can reach port 3000. Only notifications can reach port 3001.
+# Only ingress-nginx can reach port 3000. Only notifications can reach port 3001.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -86,7 +86,10 @@ spec:
       app: user
   action: ALLOW
   rules:
-    - to:
+    - from:
+        - source:
+            principals: ['cluster.local/ns/ingress-nginx/sa/ingress-nginx']
+      to:
         - operation:
             ports: ['3000']
     - from:
@@ -96,7 +99,7 @@ spec:
         - operation:
             ports: ['3001']
 ---
-# Port 3001 refuses plaintext. Port 3000 accepts it, because ingress-nginx is not in the mesh.
+# Both ports refuse plaintext.
 apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
@@ -106,7 +109,4 @@ spec:
     matchLabels:
       app: user
   mtls:
-    mode: PERMISSIVE
-  portLevelMtls:
-    3001:
-      mode: STRICT
+    mode: STRICT

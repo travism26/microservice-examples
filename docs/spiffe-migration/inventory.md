@@ -8,8 +8,8 @@ Some items were fixed after that tag. Their text starts with **Fixed** and keeps
 
 - **No workload authenticates to another with a static secret.** notifications used to send `USER_INTERNAL_API_KEY` (S8) to user. Istio now gives notifications an SVID, user accepts only that identity on port 3001, and the key is gone. The key was added on purpose, so that the migration had a live secret to retire. At `v1.0-handwritten` no such secret existed. The Kafka credential was defined and injected, but nothing checked it, and it is now deleted.
 - **The JWT signing key is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in. At `v1.0-handwritten`, three services shared the key `JWT_KEY`. Now only auth holds a signing key, `JWT_PRIVATE_KEY`.
-- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The Mongo of eventlogger accepts only the identity of eventlogger (N5). The Mongo of auth accepts only the identity of auth (N3). Only the identity of prometheus can read `/metrics` on auth (N2). Only auth, user, eventlogger, notifications and kafka-ui can reach port 9092 of Kafka (N6 to N9 and N14). The ingress links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
-- **Seven pairs are done.** The seventh converted the five Kafka links at once, with proxies on the brokers and one policy on port 9092. See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), the [fifth pair](#fifth-pair-prometheus-to-auth), the [sixth pair](#sixth-pair-auth-to-auth-mongo), the [Kafka links](#seventh-pair-the-kafka-links), and [what comes next](#why-the-other-links-come-later).
+- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The Mongo of eventlogger accepts only the identity of eventlogger (N5). The Mongo of auth accepts only the identity of auth (N3). Only the identity of prometheus can read `/metrics` on auth (N2). Only auth, user, eventlogger, notifications and kafka-ui can reach port 9092 of Kafka (N6 to N9 and N14). Port 3000 of auth, user and client accepts only the identity of ingress-nginx (N11), plus prometheus on `/metrics` of auth. On auth, ingress-nginx can reach only `/api/auth/*`. client calls ingress-nginx over mTLS as `sa/client` (N12), but port 80 still accepts any caller, because it serves browsers. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
+- **Eight pairs are done.** The seventh converted the five Kafka links at once, with proxies on the brokers and one policy on port 9092. The eighth gave ingress-nginx and client proxies, and put a policy on port 3000 of auth, user and client. See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), the [fifth pair](#fifth-pair-prometheus-to-auth), the [sixth pair](#sixth-pair-auth-to-auth-mongo), the [Kafka links](#seventh-pair-the-kafka-links), the [ingress links](#eighth-pair-the-ingress-links), and [what comes next](#why-the-other-links-come-later).
 
 ## How to rerun the check
 
@@ -92,7 +92,7 @@ Kong paths in this table are relative to `infra/kong_gateway(NOT_WORKING)/`.
 
 ## Unauthenticated links between workloads
 
-Each link below accepts any caller that can reach the port, except eleven. N1 and N4 accept only the identity of user, N3 accepts only the identity of auth, N5 accepts only the identity of eventlogger, and N13 accepts only the identity of notifications. N6 to N9 and N14 share port 9092, which accepts only the identities of auth, user, eventlogger, notifications and kafka-ui. On N2, only the identity of prometheus can read `/metrics`. No NetworkPolicy exists in the repo.
+Each link below accepts any caller that can reach the port, except twelve. N1 and N4 accept only the identity of user, N3 accepts only the identity of auth, N5 accepts only the identity of eventlogger, N11 accepts only the identity of ingress-nginx, and N13 accepts only the identity of notifications. N6 to N9 and N14 share port 9092, which accepts only the identities of auth, user, eventlogger, notifications and kafka-ui. On N2, only the identity of prometheus can read `/metrics`. N12 crosses over mTLS, but port 80 of ingress-nginx still accepts any caller. No NetworkPolicy exists in the repo.
 
 | Link | Caller to receiver | Port | What crosses it | Evidence |
 |---|---|---|---|---|
@@ -106,8 +106,8 @@ Each link below accepts any caller that can reach the port, except eleven. N1 an
 | N8 | eventlogger to Kafka, consumer | 9092 | `system-events`. **Fixed:** it crosses over mTLS, and only five identities can reach port 9092. See [the results](#results-of-the-kafka-links). | `eventlogger/src/index.ts:35-43`, and the policies in `infra/kafka/kafka-deployment.yaml` |
 | N9 | kafka-ui to Kafka | 9092 | All topics, read and write. **Fixed:** they cross over mTLS, and only five identities can reach port 9092. See [the results](#results-of-the-kafka-links). kafka-ui runs as its own service account, `kafka-ui`. | `infra/kafka/kafka-ui.yaml:26-27`, and the policies in `infra/kafka/kafka-deployment.yaml` |
 | N10 | kafka-ui to ZooKeeper, configured | 2181 | Nothing. **Fixed: the setting is deleted.** The jar of `provectuslabs/kafka-ui:v0.7.2` has no ZooKeeper client and no ZooKeeper property. On a k3s test cluster, kafka-ui held no connection to port 2181, and the only clients of ZooKeeper were the three brokers. Without the setting, kafka-ui still showed the cluster online with 3 brokers and the same topics. | `infra/kafka/kafka-ui.yaml:28-29` at `v1.0-handwritten` |
-| N11 | ingress-nginx to auth, user, and client | 3000 | All browser traffic | `infra/k8s/ingress-srv.yaml:13-33` |
-| N12 | client to ingress-nginx, during server rendering | 80 | The browser's request headers, with the session cookie | `client/api/build-client.js:11-15`, `client/pages/_app.js:16` |
+| N11 | ingress-nginx to auth, user, and client | 3000 | All browser traffic. **Fixed:** it crosses over mTLS, and only the identity of ingress-nginx can reach port 3000. On auth, ingress-nginx can reach only `/api/auth/*`, and `/metrics` stays with prometheus. See [the results](#results-of-the-ingress-links). | `infra/k8s/ingress-srv.yaml:13-33`, and the policies in `infra/k8s/auth-depl.yaml`, `user-depl.yaml` and `client-depl.yaml` |
+| N12 | client to ingress-nginx, during server rendering | 80 | The browser's request headers, with the session cookie. **Fixed:** they cross over mTLS, and the proxy of ingress-nginx counts them as `sa/client`. Other callers are not refused, because port 80 serves browsers, which have no identity. See [the results](#results-of-the-ingress-links). | `client/api/build-client.js:11-15`, `client/pages/_app.js:16`, and `infra/k8s/ingress-srv.yaml` |
 | N13 | notifications to user | 3001, `/internal/users/:id` | User records, over mTLS. At first they crossed in plaintext, with the API key S8. | `notifications/src/user-client.ts`, `user/src/internal-app.ts`, and the policies in `infra/k8s/user-depl.yaml` |
 | N14 | notifications to Kafka, consumer | 9092 | `auth-service.USER_SIGNUP`. **Fixed:** it crosses over mTLS, and only five identities can reach port 9092. See [the results](#results-of-the-kafka-links). | `notifications/src/events/consumers/user-created-listener.ts`, and the policies in `infra/kafka/kafka-deployment.yaml` |
 
@@ -350,7 +350,7 @@ Express matches a route without regard to case, and with an optional trailing sl
 The policy in `infra/k8s/auth-depl.yaml` is an allowlist instead:
 
 - `/metrics` is allowed from `cluster.local/ns/default/sa/prometheus`.
-- `/api/auth/*` is allowed from any caller. The ingress sends only these paths to auth.
+- `/api/auth/*` is allowed from any caller. The ingress sends only these paths to auth. Since the [eighth pair](#eighth-pair-the-ingress-links), only the identity of ingress-nginx can reach them.
 - Every other path gets `403 RBAC: access denied` from the proxy.
 
 ### Results of the fifth pair
@@ -441,7 +441,7 @@ This pair has no credential, so each rollback lets every pod read and change the
 
 ## Seventh pair: the Kafka links
 
-**Done** with Istio sidecars, in three commits. The rest of this section is the plan that was followed, the prototype, then the [results](#results-of-the-kafka-links). The links that remain are the ingress links (N11 and N12).
+**Done** with Istio sidecars, in three commits. The rest of this section is the plan that was followed, the prototype, then the [results](#results-of-the-kafka-links). The ingress links (N11 and N12) came next, in the [eighth pair](#eighth-pair-the-ingress-links).
 
 ### Plan for the Kafka links
 
@@ -527,17 +527,123 @@ Each rollback lets every pod reach port 9092 again. Delete the policies before y
   kafka-ui has no readiness probe, so `kubectl rollout status` returns before kafka-ui answers. The time is to the first `online` answer from its API.
 - **To remove the proxies of the brokers, 126 seconds:** revert the commit `Give the Kafka brokers and the entity operator a proxy`, apply `infra/kafka/kafka-deployment.yaml`, and wait until the three brokers and the entity operator are ready without `istio-proxy`. Alone, this took 125.8 seconds. The full rollback in the order above took 126.9 seconds, because the roll takes almost all of the time.
 
+## Eighth pair: the ingress links
+
+**Done** with Istio sidecars, in three commits. This is links N11 and N12. The rest of this section is the plan that was followed, the prototype, then the [results](#results-of-the-ingress-links). The prototype changed nothing in the repo, and every stage of it was rolled back on the test cluster.
+
+### Plan for the ingress links
+
+**Recommendation: give ingress-nginx and client proxies, make nginx dial the Service, and then require the identity of ingress-nginx on port 3000.** The prototype did this, and every browser path kept working.
+
+1. **A proxy in ingress-nginx.** Add the pod label `sidecar.istio.io/inject: 'true'` through the Helm value `controller.podLabels`. ingress-nginx is installed from the quick start, so this is not a manifest in the repo. Document the value in the README.
+2. **The annotation `nginx.ingress.kubernetes.io/service-upstream: 'true'` on `infra/k8s/ingress-srv.yaml`.** Without it, the proxy changes nothing (see the results). `upstream-vhost` is not needed, and the Ingress does not need to be split.
+3. **A proxy in client**, with the pod label in `infra/k8s/client-depl.yaml`.
+4. **A VirtualService for the host `example-app.com`** that routes to `ingress-nginx-controller.ingress-nginx.svc.cluster.local` port 80. Without it, N12 stays plaintext.
+5. **The policies.** STRICT on all of auth, user and client. On port 3000, allow only `cluster.local/ns/ingress-nginx/sa/ingress-nginx`, and keep the rules for `/metrics` (prometheus) and port 3001 (notifications).
+
+Steps 1 to 4 change no answer for any caller. Step 5 depends on steps 1 and 2. **Roll back the policies first**, as with Kafka.
+
+**N12 can be encrypted and attributed, but not refused.** Port 80 of ingress-nginx serves browsers, which have no identity. The proxy of ingress-nginx counts the calls of client as `sa/client`, but nginx forwards them to auth with its own identity. The session cookie stays the only proof of the user. To refuse other callers on N12, client would have to call auth and user directly during server rendering. That is a change to `client/api/build-client.js`, and it was not tested.
+
+### Results of the ingress prototype
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and ingress-nginx 1.15.1 from Helm, with `hostPort` 80 and 443 and the `Recreate` strategy. A lab-only Service with NodePorts 30080 and 30443 stood in for the NodePorts of the quick start. `ig-probe.sh` sent each request through each browser path. A loop on the Mac sent `GET /` with a session cookie and `GET /api/user/:id` every 0.5 to 1 second through hostPort 80, for the whole session.
+
+| Caller to port 3000 | Before | Stage `proxy` | Stage `upstream` | Stage `client proxy` and VirtualService | Stage `strict` |
+|---|---|---|---|---|---|
+| ingress-nginx to auth and user | plaintext | plaintext | mTLS as `sa/ingress-nginx` | mTLS as `sa/ingress-nginx` | mTLS, allowed |
+| ingress-nginx to client | plaintext | plaintext | plaintext | mTLS as `sa/ingress-nginx` | mTLS, allowed |
+| client to ingress-nginx (N12) | plaintext | plaintext | plaintext | mTLS as `sa/client` | mTLS as `sa/client` |
+| Pod with no identity | 200, 401, 500 | same | same | same | connection reset |
+| Pod with another identity, or the identity of user | 200, 401, 500 | same | same | same | 403 |
+| NodePort 31515 of auth (`infra/dev/auth-dev-srv.yaml`) | 200 | not probed | not probed | not probed | connection reset |
+
+The three codes are auth, user and client. client answers a direct call with 500 at every stage, because server rendering then sends `Host: client-srv:3000`, which no ingress rule matches.
+
+- **Every browser path worked at every stage.** These were hostPort 80 from the Mac, hostPort 443, NodePorts 30080 and 30443, `kubectl port-forward` to 443, and the Service on port 80. Each one served the page, `/api/auth/currentuser`, and a page rendered as signed in. Port 443 kept the certificate of nginx and h2. The websocket of `/_next/webpack-hmr` got 101. The admission webhook of ingress-nginx still validated the Ingress.
+- **A proxy in ingress-nginx alone changes nothing on N11.** nginx dials the pod IPs. The proxy has a listener for each Service IP on port 3000, but none for pod IPs, so the traffic leaves through `PassthroughCluster` in plaintext. With `service-upstream`, nginx dials the Service IP, and the listener for that IP routes any Host header (its domain is `*`). The annotation took effect with no failed request in 51.
+- **N12 needs the VirtualService.** The Service of ingress-nginx names its port `http`, so the proxy of client routes port 80 by the Host header. Server rendering sends `Host: example-app.com`, which matched no Service, so it left in plaintext. After the VirtualService, 106 calls in 60 seconds arrived as `sa/client` with `mutual_tls`, and none in plaintext.
+- **nginx no longer sees the address of the browser.** With the proxy, it logged `127.0.0.6` for every browser request. The apps do not use the address. Excluding ports 80 and 443 from capture would keep it, but then a client with a proxy sends mTLS to a port that nginx reads as plaintext. That variant was not run.
+- **The `/metrics` rule of N2 holds.** At stage `strict`, the 23 variants of `/metrics` got a reset for the pod with no identity, through `auth-srv` and at the pod IP. The other two probes got 403 through `auth-srv` and a reset at the pod IP. A call from a pod with a proxy to a pod IP leaves in plaintext, so STRICT resets it. Prometheus still got the metrics through `auth-srv`. The 11 variants through the ingress gave the same answers as before.
+- **The port 3001 rule of N13 holds.** notifications got 200. The pod with no identity got a reset, and the pod with another identity got 403.
+- **Every earlier check passed at stage `strict`.** These were sign-up, sign-in, the user record, the notifications event, both events in the event log within 1 second, the Prometheus target, and the sign-in of the nine remembered accounts.
+- **Without `service-upstream`, stage `strict` stops the site.** With the annotation removed, every browser request got 502 within 1.6 seconds. With it back, the site answered within 1 second.
+- **The fields that `source_workload` shows can be forged.** `build-client.js` copies every header of the browser into its call to the ingress, including the `x-envoy-peer-metadata` headers that a proxy adds. The proxy of ingress-nginx then credited plaintext calls to `probe-other` and `ingress-nginx-controller`. Only `source_principal` comes from mTLS.
+- **Each rollout of ingress-nginx stops the site, with or without a proxy.** With one replica, `Recreate` and hostPort, the old pod stops before the new one starts. With a proxy, Envoy keeps the port open and answers 503 while nginx is down, where it would otherwise be refused. One run each:
+
+  | Rollout | Rollout time | Failed requests | Longest run of failures |
+  |---|---|---|---|
+  | Add the proxy | 45.7 s | 47 of 96 | 24.7 s |
+  | Restart, with the proxy, at stage `strict` | 48.0 s | 68 of 106 | 40.7 s |
+  | Restart, with the proxy, at stage `strict` | 86.7 s | 78 of 156 | 41.7 s |
+  | Remove the proxy | 34.1 s | 36 of 103 | 23.6 s |
+  | Restart, no proxy (control) | 44.7 s | 64 of 114 | 37.1 s |
+
+  The second restart took longer because the old pod got SIGTERM 31.7 seconds after the command. During each rollout, server rendering also failed while the new pod was not ready, because the Service has no endpoint then, while hostPort already reaches the pod.
+- **A rollout of client lost one request.** Adding its proxy took 6.0 seconds, and removing it took 2.6 seconds. Each lost one server rendering to a 3-second timeout. A restart without a proxy lost four. Next.js in dev mode compiles the page on the first request.
+- **Memory.** The proxy of ingress-nginx used 32.3 MiB of anonymous memory, and the proxy of client used 37.6 MiB. Free memory fell to 40 MB after the ingress proxy started, so kafka-ui and Grafana were scaled to 0 during the work and restored after it.
+
+### Results of the ingress links
+
+Measured on the throwaway cluster of the prototype: k3s v1.32.13, Istio 1.31.5, and ingress-nginx 1.15.1 from Helm chart 4.15.1, with `hostPort` 80 and 443 and the `Recreate` strategy. The lab-only Service was not there this time, so NodePorts 30080 and 30443 were not probed. A loop on the Mac sent `GET /` with a session cookie and `GET /api/user/:id` about every 0.5 seconds through hostPort 80, for the whole session. `ig-probe.sh` checked each browser path: hostPort 80 from the Mac, hostPort 443 and 80 from a pod, the Service on port 80, and `kubectl port-forward` to 443. Each number is from one run.
+
+Each stage is one commit, applied in this order:
+
+1. `Give ingress-nginx a proxy and make it dial the Services`. The README command was run as written, then `infra/k8s/ingress-srv.yaml` was applied.
+2. `Give client a proxy and route example-app.com to ingress-nginx in the mesh`.
+3. `Require the identity of ingress-nginx on port 3000 of auth, user and client`.
+
+| Hop | Before | Commit 1 | Commit 2 | Commit 3 |
+|---|---|---|---|---|
+| ingress-nginx to auth and user | plaintext | mTLS as `sa/ingress-nginx` | mTLS as `sa/ingress-nginx` | mTLS, allowed |
+| ingress-nginx to client | plaintext | plaintext | mTLS as `sa/ingress-nginx` | mTLS, allowed |
+| client to ingress-nginx (N12) | plaintext | plaintext | mTLS as `sa/client` | mTLS as `sa/client` |
+
+- **ingress-nginx reaches auth, user and client with its own identity.** After commit 1, the proxies of auth and user counted the requests of ingress-nginx as `sa/ingress-nginx` with `mutual_tls`. client had no proxy until commit 2, so that hop stayed plaintext. After commit 2, the proxy of client counted them the same way.
+- **N12 crosses over mTLS.** During the probes of commit 2, the proxy of ingress-nginx counted 150 calls from `sa/client` with `mutual_tls`. Only calls with `Host: example-app.com` take the VirtualService. During a direct call to client, server rendering sends `Host: client-srv:3000`. That call leaves in plaintext and gets 404 from nginx, so client answers 500, as in the [prototype](#results-of-the-ingress-prototype).
+- **Every browser path kept working.** Each one served the page, `/api/auth/currentuser`, and a page rendered as signed in. Port 443 kept the certificate of nginx and h2. The websocket of `/_next/webpack-hmr` got 101. The admission webhook of ingress-nginx validated the Ingress in a server-side dry run. nginx logged `127.0.0.6` for every browser request, as in the prototype.
+- **The README command stopped the site for 40.2 seconds.** The newest chart was 4.15.1, the installed version, so only the label changed. On a cluster with an older chart, the command would also upgrade ingress-nginx, because it names no `--version`. The rollout took 66 seconds. The browser loop lost 63 of 157 requests, 53 to a timeout or a refused connection and 10 to 503. The longest run of failures ran from 21.9 to 62.7 seconds after the command. In the prototype, the longest run in a rollout of ingress-nginx was 23.6 to 41.7 seconds.
+- **`service-upstream` took effect with no failed request in 40.**
+- **Adding the proxy of client lost one request.** The apply and the rollout of client took 7 seconds. One of 113 requests failed, a server rendering that hit the 3-second timeout, as in the prototype.
+- **Commit 3 lost no browser request.** None of 121 failed, through the apply and a wait of 65 seconds after it.
+- **Port 3000 refuses direct calls from other pods.** A pod with no identity got a connection reset from auth, user and client, with curl exit code 56. Pods with the identity `intruder` or the identity of user got 403. A call from the pod of ingress-nginx got 200 from auth, 401 from user because it sent no cookie, and 500 from client because of the Host header.
+- **On auth, ingress-nginx can reach only `/api/auth/*`, and not all of port 3000.** Step 5 of the plan says port 3000. The commit keeps the path rule that the prototype tested, so `/metrics` stays closed to ingress-nginx too. user and client allow ingress-nginx on all of port 3000. user no longer needs `portLevelMtls`, because both of its ports are STRICT.
+- **The `/metrics` rule of N2 holds.** For the 23 variants of `/metrics`, a pod with no identity got a reset through `auth-srv` and at the pod IP. Pods with the identity `intruder` or the identity of user got 403 through `auth-srv` and a reset at the pod IP. Prometheus got the metrics through `auth-srv`. The 11 variants through the ingress gave the same answers as before: 404 from client, except one 308 and one 404 from nginx.
+- **The port 3001 rule of N13 holds.** notifications got 200. A pod with no identity got a reset, and a pod with another identity got 403.
+- **Every earlier check passed after commit 3.** These were sign-up, sign-in, the user record, the notifications event, both events in the event log within 1 second, the Prometheus target, and the sign-in of the nine remembered accounts. On port 9092, auth produced, the pod with the identity `intruder` got `Closed connection`, and a pod with no identity got `ECONNRESET`. kafka-ui showed the cluster online with 3 brokers.
+- **Memory.** Grafana and kafka-ui were scaled to 0 during the work. Free memory was 323 to 484 MB during the three stages. The prototype measured the two new proxies at 32.3 MiB for ingress-nginx and 37.6 MiB for client.
+- **The final check ran out of memory.** Grafana, kafka-ui and two Kafka probe pods came back for it, and free memory fell to 52 MB. At 22:27:34 UTC, the node ran out of memory, and the kernel killed the JVM of the broker `systems-kafka-cluster-kafka-2`. The node was `NotReady` for a short time, and the broker `systems-kafka-cluster-kafka-1` and the Strimzi operator restarted. The browser loop failed for 71.4 seconds, first with timeouts and then with 503 `no healthy upstream` from client. After Kafka was stable for 120 seconds, the full check passed again, and none of 335 browser requests failed. During that check, the kernel killed ZooKeeper in `systems-kafka-cluster-zookeeper-0` once, for the same reason. Afterwards, 404 MB was free. The node has 7.8 GB. The full stack with these proxies needs more.
+
+### How to roll back the ingress links
+
+Roll back the policies first, as with Kafka. In the prototype, removing `service-upstream` while the policies were on made every browser request fail with 502. The first rollback below was run once on the committed files, with the browser loop running. The others were not run again. Their numbers come from the [prototype](#results-of-the-ingress-prototype), where each one was run once with the browser loop running.
+
+- **To open port 3000, 3.5 seconds in one run:**
+  1. Revert the commit `Require the identity of ingress-nginx on port 3000 of auth, user and client`.
+  2. Apply `infra/k8s`. The Deployments do not change, so no pod restarts.
+  3. Run `kubectl delete authorizationpolicy/client peerauthentication/client`. `kubectl apply` of older manifests does not delete them.
+
+  The time runs from the apply to the first 200 for a pod with no identity. The apply took 3.3 seconds, mostly a lab script that waited on rollouts, and the delete took 0.2 seconds. None of 13 browser requests failed. In the prototype, which applied only the policies, three runs took 0.58 to 1.46 seconds. After the run, commit 3 was applied again, and none of 112 browser requests failed.
+- **To remove the VirtualService and the proxy of client:**
+  1. Run `kubectl delete virtualservice/example-app`. N12 goes back to plaintext.
+  2. Revert the commit `Give client a proxy and route example-app.com to ingress-nginx in the mesh`.
+  3. Apply `infra/k8s/client-depl.yaml` and wait for the rollout.
+
+  The revert removes the VirtualService from `infra/k8s/ingress-srv.yaml`, but `kubectl apply` does not delete it from the cluster, so step 1 is needed. In the prototype, deleting the VirtualService lost no browser request. Removing the proxy of client took 2.6 seconds, and one server rendering timed out.
+- **To remove `service-upstream`,** open port 3000 first. Then remove the annotation `nginx.ingress.kubernetes.io/service-upstream` from `infra/k8s/ingress-srv.yaml`, and apply the file. The commit `Give ingress-nginx a proxy and make it dial the Services` added it, together with the README step. nginx dials the pod IPs again, so N11 goes back to plaintext. In the prototype, no browser request failed.
+- **To remove the proxy of ingress-nginx,** drop the Helm value `controller.podLabels.sidecar\.istio\.io/inject` and upgrade the release. If you installed ingress-nginx from the YAML manifest, remove the label from the pod template instead. In the prototype, the label was removed with `kubectl patch`, and the rollout took 34.1 seconds. The site failed from 7.2 to 33.0 seconds after the command, as in any rollout of ingress-nginx. The Helm form was not tested.
+
 ### Why the other links come later
 
 | Pair | Why it is not next |
 |---|---|
 | auth and user | They have no direct link. Each would convert its own link to Kafka. |
 | auth, user, eventlogger, or notifications to Kafka (N6 to N8, N14) | **Done.** See [the results](#results-of-the-kafka-links). The original reason follows. This is the most valuable target, because a forged event creates users. It is also the hardest. Five workloads share port 9092. Kafka's default principal comes from the certificate subject, and a SPIFFE ID is in the URI SAN. With Istio ambient mode, the NetworkPolicy that Strimzi generates may block port 15008. |
-| ingress-nginx to auth, user, and client (N11) | While ingress-nginx is outside the mesh, port 3000 of auth and user must accept plaintext, and it fails open without the proxy. A proxy in ingress-nginx would change the path of all browser traffic. |
+| ingress-nginx to auth, user, and client (N11) | **Done.** See [the results](#results-of-the-ingress-links). The original reason follows. While ingress-nginx is outside the mesh, port 3000 of auth and user must accept plaintext, and it fails open without the proxy. A proxy in ingress-nginx would change the path of all browser traffic. |
 
 ### Decision: Istio with sidecars
 
-The issuer is Istio 1.31.5 in sidecar mode. Only pods with the label `sidecar.istio.io/inject: 'true'` get a proxy and an SVID, so a workload joins the mesh only when its manifest asks. ZooKeeper and ingress-nginx stay out.
+The issuer is Istio 1.31.5 in sidecar mode. Only pods with the label `sidecar.istio.io/inject: 'true'` get a proxy and an SVID, so a workload joins the mesh only when its manifest asks. ZooKeeper stays out. ingress-nginx has no manifest in the repo, so it gets the label through a Helm value, with the command in the README.
 
 - **Sidecar and not ambient.** The stage `both` needs the app to know the identity of the caller. A sidecar passes it in the `x-forwarded-client-cert` header. In ambient mode, the app sees it only with an extra waypoint proxy.
 - **Istio and not SPIRE.** With SPIRE alone, user and notifications would load and rotate certificates in code. Redis can match a certificate to a user only by its common name, and a SPIFFE ID is in the URI SAN.
