@@ -8,8 +8,8 @@ Some items were fixed after that tag. Their text starts with **Fixed** and keeps
 
 - **No workload authenticates to another with a static secret.** notifications used to send `USER_INTERNAL_API_KEY` (S8) to user. Istio now gives notifications an SVID, user accepts only that identity on port 3001, and the key is gone. The key was added on purpose, so that the migration had a live secret to retire. At `v1.0-handwritten` no such secret existed. The Kafka credential was defined and injected, but nothing checked it, and it is now deleted.
 - **The JWT signing key is not workload identity, and it stays a secret.** An SVID proves which workload is calling. The JWT proves which person is signed in. At `v1.0-handwritten`, three services shared the key `JWT_KEY`. Now only auth holds a signing key, `JWT_PRIVATE_KEY`.
-- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The other Mongo links, Kafka, and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
-- **Three pairs are done. Convert `eventlogger` to `eventlogger-mongo` next.** See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), and the [next pair](#next-pair-eventlogger-to-eventlogger-mongo).
+- **The rest of the migration adds identity to open links.** The Redis and the Mongo of user accept only the identity of user (N1 and N4). The Mongo of eventlogger accepts only the identity of eventlogger (N5). The Mongo of auth, Kafka, and the other HTTP links have no credential and accept any caller. The [links between workloads](#unauthenticated-links-between-workloads) are the rest of the work list.
+- **Four pairs are done. Convert `prometheus` to `auth` next.** See the [first pair](#recommended-first-pair-notifications-to-user), the [second pair](#second-pair-user-to-user-redis), the [third pair](#third-pair-user-to-user-mongo), the [fourth pair](#fourth-pair-eventlogger-to-eventlogger-mongo), and the [next pair](#next-pair-prometheus-to-auth).
 
 ## How to rerun the check
 
@@ -92,7 +92,7 @@ Kong paths in this table are relative to `infra/kong_gateway(NOT_WORKING)/`.
 
 ## Unauthenticated links between workloads
 
-Each link below accepts any caller that can reach the port, except three. N1 and N4 accept only the identity of user, and N13 accepts only the identity of notifications. No NetworkPolicy exists in the repo.
+Each link below accepts any caller that can reach the port, except four. N1 and N4 accept only the identity of user, N5 accepts only the identity of eventlogger, and N13 accepts only the identity of notifications. No NetworkPolicy exists in the repo.
 
 | Link | Caller to receiver | Port | What crosses it | Evidence |
 |---|---|---|---|---|
@@ -100,7 +100,7 @@ Each link below accepts any caller that can reach the port, except three. N1 and
 | N2 | prometheus to auth | 3000, `/metrics` | Process and login metrics | `infra/k8s/prometheus-depl.yaml:13-16`, `auth/src/routes/metrics.ts:34` |
 | N3 | auth to auth-mongo | 27017 | Accounts and password hashes | `infra/k8s/auth-depl.yaml:24-25`, `auth/src/index.ts:49` |
 | N4 | user to user-mongo | 27017 | User records. **Fixed:** they cross over mTLS, and only the identity of user can connect. See [the results](#results-of-the-third-pair). | `infra/k8s/user-depl.yaml:24-25`, `user/src/index.ts:33`, and the policies in `infra/k8s/user-mongo-depl.yaml` |
-| N5 | eventlogger to eventlogger-mongo | 27017 | Event log | `infra/k8s/eventlogger-depl.yaml:28-29`, `eventlogger/src/index.ts:46` |
+| N5 | eventlogger to eventlogger-mongo | 27017 | Event log. **Fixed:** it crosses over mTLS, and only the identity of eventlogger can connect. See [the results](#results-of-the-fourth-pair). | `infra/k8s/eventlogger-depl.yaml:28-29`, `eventlogger/src/index.ts:46`, and the policies in `infra/k8s/eventlogger-mongo-depl.yaml` |
 | N6 | auth to Kafka, producer | 9092 | `system-events` and `auth-service.USER_SIGNUP` | `auth/src/index.ts:26-34`, `auth/src/routes/signup.ts:57,74`, `signin.ts:73` |
 | N7 | user to Kafka, consumer | 9092 | `auth-service.USER_SIGNUP` | `user/src/index.ts:24-32` |
 | N8 | eventlogger to Kafka, consumer | 9092 | `system-events` | `eventlogger/src/index.ts:35-43` |
@@ -281,16 +281,63 @@ This pair has no credential, so each rollback lets every pod read and change the
 
 The second rollback replaces the Mongo pod, so it erases every user record.
 
-## Next pair: eventlogger to eventlogger-mongo
+## Fourth pair: eventlogger to eventlogger-mongo
 
-This is link N5. It is the recommended next pair.
+**Done** with Istio sidecars. The rest of this section is the plan that was followed, then the [results](#results-of-the-fourth-pair).
+
+This is link N5. At the start, it had no credential. Mongoose connects to `mongodb://eventlogger-mongo-srv:27017/eventlogger` with no password and no TLS.
 
 - **It repeats the method of the last two pairs.** Mongo is plain TCP with one caller in the repo and its own port. Only `eventlogger-depl.yaml` names `eventlogger-mongo-srv`. Copy the policies in `infra/k8s/user-mongo-depl.yaml`.
 - **A failure reaches no person.** No ingress route and no other service calls eventlogger. Sign-up, sign-in, and the routes of user do not depend on it.
 - **It needs two new proxies.** eventlogger has no proxy, so it has no identity yet. Give eventlogger its proxy first, and check that it still reads `system-events` from Kafka.
 - **eventlogger exits when Mongo is unreachable at startup** (`eventlogger/src/index.ts`), and Kubernetes restarts it. Expect restarts if a policy refuses the link when the pod starts.
 
-**Decide first what happens to the data.** `eventlogger-mongo-depl.yaml` has no volume, so each rollout that replaces the pod erases the event log. Add a volume first, or accept the loss on a development cluster.
+**Decision: accept the loss of the event log.** `eventlogger-mongo-depl.yaml` has no volume, so each rollout that replaces the pod erases the event log. That loss is acceptable on a development cluster, so this pair adds no volume. Add a volume before you apply this pair to a cluster whose event log you need.
+
+### Results of the fourth pair
+
+Measured on a throwaway k3s v1.32.13 cluster with Istio 1.31.5 and `mongo:7.0.50`. Each cell is the answer to `mongosh` with a `ping` and a count of `eventlogger.systemevents`, through the Service and straight to the pod IP. The pod with the identity of user runs as `sa/user`. It shows that a valid identity from another pair gets no access here.
+
+| Caller | Before | Stage `proxy` | Stage `allow only eventlogger` |
+|---|---|---|---|
+| eventlogger | allowed, plaintext | allowed, mTLS | allowed, mTLS |
+| Pod with no identity | ping and read | ping and read | connection reset |
+| Pod with another identity | ping and read | ping and read | connection closed through the Service, reset at the pod IP |
+| Pod with the identity of user | ping and read | ping and read | connection closed through the Service, reset at the pod IP |
+
+- Before the change, `db.currentOp({$all: true})` showed one client from outside the pod. It had three `nodejs|Mongoose` connections from the IP of the eventlogger pod.
+- To see an event reach the event log, sign up and sign in with a new account through the ingress. auth publishes `user_signup` and `user_signin` to `system-events`. Then run `db.systemevents.find({username: '<email>'})` with `mongosh` in the Mongo container. At every stage, both events arrived within 1 second.
+- At every stage, sign-up, sign-in, the notifications event, the rules on port 3001, the rules on Redis, and the rules on the Mongo of user worked.
+- **eventlogger still reads `system-events` with its proxy.** Its proxy passes the Kafka and Mongo connections in plaintext, because neither destination had a proxy then. eventlogger connected to Mongo and joined `system-events-group` with no restarts.
+- **eventlogger connects at startup through the policies.** After a restart at stage `allow only eventlogger`, eventlogger logged `Connected to mongoDB` 17 ms after `Starting up...`, with no restarts. Its Kafka consumer joined the group 27 seconds later.
+- **The port fails closed.** With no proxy in the Mongo pod, every caller was refused. A pod with no identity got `ECONNREFUSED`. The other probes and the driver of eventlogger got a closed connection or a reset.
+- **An event that arrives while Mongo is unreachable stops eventlogger.** `eventlogger/src/events/consumers/system-event-listener.ts` calls `eventProcessor.processEvent(data)` without `await`. The save failed after the 30-second server selection timeout of the driver. Nothing handled the rejection, so the process exited. `ts-node-dev` kept the container alive, so the pod showed `Running` with no restarts. Port 3000 refused connections, and later events were not stored. The consumer had already committed the offset, so the event that failed was lost. Events published while the process was down were stored after `kubectl rollout restart deploy/eventlogger-depl`. Any Mongo outage longer than the timeout does this, with or without the policies.
+- **`db.currentOp` no longer identifies callers.** Mongo sees only its own proxy, at `127.0.0.6` in stage `proxy` and at `127.0.0.1` after the `Sidecar`. Use `istio_tcp_connections_opened_total` from the Mongo proxy. It counted the connections of eventlogger as `spiffe://cluster.local/ns/default/sa/eventlogger` with `mutual_tls`.
+- mongod logged that it listens on `127.0.0.1` and on its Unix socket.
+- Each rollout that replaced the Mongo pod erased the event log, as expected.
+- Each new proxy used about 33 MiB of anonymous memory, and about 50 MiB with the page cache.
+
+### How to roll back the fourth pair
+
+This pair has no credential, so each rollback lets every pod read and change the event log again. Times are from the command to the first `ping` for a pod with no identity. Each range covers three runs. During each run, a client signed in about every 0.5 seconds, so auth published a `user_signin` event each time. Every sign-in returned 200. eventlogger did not restart, and its port 3000 still answered.
+
+- **To open the port, 0.45 to 0.50 seconds:** run `kubectl delete authorizationpolicy/eventlogger-mongo peerauthentication/eventlogger-mongo`. Mongo keeps its proxy and its localhost address.
+- **To go back to stage `proxy`, 4.7 to 5.3 seconds:**
+  1. Revert the commit `Allow only eventlogger to reach its Mongo, and refuse plaintext`.
+  2. Apply `infra/k8s/eventlogger-mongo-depl.yaml` and wait for the rollout. If you delete the `Sidecar` first, nothing can reach the old Mongo pod.
+  3. Run `kubectl delete sidecar/eventlogger-mongo authorizationpolicy/eventlogger-mongo peerauthentication/eventlogger-mongo`. `kubectl apply` of older manifests does not delete them.
+
+The second rollback replaces the Mongo pod, so it erases the event log.
+
+## Next pair: prometheus to auth
+
+This is link N2. It is the recommended next pair.
+
+- **It has one caller and low impact.** Only `infra/k8s/prometheus-depl.yaml` scrapes `auth-srv:3000`. A failure stops the login metrics, if the rule is correct.
+- **It needs two new proxies.** Neither auth nor prometheus has a proxy yet.
+- **Port 3000 must keep accepting plaintext.** ingress-nginx is not in the mesh, and it sends sign-in and sign-up to port 3000. Copy the `PERMISSIVE` mode of `infra/k8s/user-depl.yaml`. Then allow `/metrics` only from `sa/prometheus`, and allow every other path from any caller. A plaintext caller has no principal, so it cannot match the `/metrics` rule. This design is not tested.
+- **A mistake in the path rule can block sign-in.** Test encoded and mixed-case variants of `/metrics`, because ingress-nginx sent an encoded traversal to user.
+- **auth loses events when Kafka is down at its start.** After auth gets its proxy, check that a sign-up still reaches the event log.
 
 ### Why the other links come later
 
@@ -298,7 +345,6 @@ This is link N5. It is the recommended next pair.
 |---|---|
 | auth and user | They have no direct link. Each would convert its own link to Kafka. |
 | auth, user, eventlogger, or notifications to Kafka (N6 to N8, N14) | This is the most valuable target, because a forged event creates users. It is also the hardest. Five workloads share port 9092. Kafka's default principal comes from the certificate subject, and a SPIFFE ID is in the URI SAN. With Istio ambient mode, the NetworkPolicy that Strimzi generates may block port 15008. |
-| prometheus to auth (N2) | It has one caller and low impact. But `/metrics` shares port 3000 with sign-in traffic, so the rule must match a path. A mistake can block sign-in. It is a good pair after eventlogger-mongo. |
 | auth to auth-mongo (N3) | It has one caller, like Redis. But a failure stops sign-in and sign-up. auth-mongo has no volume, so a rollout erases every account, and each person must sign up again. Add a volume first. |
 
 ### Decision: Istio with sidecars

@@ -16,12 +16,14 @@ spec:
     metadata:
       labels:
         app: eventlogger-mongo
+        sidecar.istio.io/inject: 'true' # Gives the pod its SPIFFE identity
     spec:
       serviceAccountName: eventlogger-mongo
       automountServiceAccountToken: false
       containers:
         - image: mongo:7.0.50
           name: eventlogger-mongo
+          args: ['--bind_ip', '127.0.0.1'] # Only the proxy in this pod can connect
 ---
 apiVersion: v1
 kind: Service
@@ -33,5 +35,52 @@ spec:
   ports:
     - name: db # This is just for logging purposes
       protocol: TCP
+      appProtocol: tcp
       port: 27017
       targetPort: 27017
+---
+# Mongo listens on localhost only, so without the proxy nothing can reach port 27017.
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: eventlogger-mongo
+spec:
+  workloadSelector:
+    labels:
+      app: eventlogger-mongo
+  ingress:
+    - port:
+        number: 27017
+        protocol: TCP
+        name: tcp-mongo
+      defaultEndpoint: 127.0.0.1:27017
+---
+# Only eventlogger can reach Mongo. The proxy closes the connection of any other caller.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: eventlogger-mongo
+spec:
+  selector:
+    matchLabels:
+      app: eventlogger-mongo
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ['cluster.local/ns/default/sa/eventlogger']
+      to:
+        - operation:
+            ports: ['27017']
+---
+# Mongo refuses plaintext.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: eventlogger-mongo
+spec:
+  selector:
+    matchLabels:
+      app: eventlogger-mongo
+  mtls:
+    mode: STRICT
