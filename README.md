@@ -14,7 +14,7 @@ I am planning on creating a nodejs project that will be a good starting point fo
 
 ## Dev endpoints
 
-- [Kafka UI](http://localhost:30007/) This endpoint is only available when you run: `kubectl apply -f infra/kafka`. The deployment is in the kafka-ui.yaml file.
+- [Kafka UI](http://localhost:30007/) This endpoint is only available after you install the Kafka cluster (step 3). The deployment is in the kafka-ui.yaml file.
 - [Prometheus](http://localhost:30090/graph) This endpoint is only available when you run start the deployment `skaffold dev`. The deployment is in the `prometheus-depl.yaml` file.
 - [Grafana](http://localhost:30008/) This endpoint is only available when you run start the deployment `skaffold dev`. The deployment is in the `grafana-depl.yaml` file. Sign in at `http://localhost:30008/3000/login` with the login from `grafana-admin-secret`.
 
@@ -60,12 +60,17 @@ Now I will be looking into implementing some of the system designs that [bytebyt
      - `helm upgrade ingress-nginx ingress-nginx --repo https://kubernetes.github.io/ingress-nginx -n ingress-nginx --reuse-values --set-string 'controller.podLabels.sidecar\.istio\.io/inject=true'`
      - If you installed ingress-nginx from the YAML manifest, add the same label to the pod template of the Deployment `ingress-nginx-controller`.
      - The site is down for up to a minute while the controller restarts.
+     - On a cluster that already runs the app, run this before you apply `infra/k8s`. The policies there accept browser traffic only from the proxy of ingress-nginx, so without it every request fails.
 2. Edit hosts file to add the domain name
    - `sudo nano /etc/hosts`
    - Add the following line: `127.0.0.1 example-app.com`
 3. Run the commands: (I seperated kafka from the skaffold file because it was causing issues with the skaffold file, I will fix this later)
 
-- Install kafka cluster: `kubectl apply -f infra/kafka/`
+- Install the Kafka cluster in this order. The policy refuses any broker or client that has no proxy yet.
+  1. `kubectl apply -f infra/kafka/kafka-deployment.yaml -f infra/kafka/kafka-ui.yaml`
+  2. Wait until the three brokers and the entity operator show `2/2` in `kubectl get pods`.
+  3. `kubectl apply -f infra/kafka/kafka-policy.yaml`
+  4. If step 1 restarted brokers that were already running, run `kubectl rollout restart deploy/eventlogger-depl`. A broker restart can stop the consumer of eventlogger while its pod still shows `Running`.
 - Start develop environment: `skaffold dev` from the root directory
 
 4. Ensure your browser does NOT have the dns cached version of `example-app.com` by restarting the browser or clearing the cache or open in incognito mode ;)
@@ -95,9 +100,9 @@ k get pods
 NAME                                                     READY   STATUS    RESTARTS      AGE
 strimzi-cluster-operator-97fd6b494-76kxf                 1/1     Running   6 (23m ago)   2d
 systems-kafka-cluster-entity-operator-7b65f6979b-lqrmm   2/2     Running   0             31s
-systems-kafka-cluster-kafka-0                            1/1     Running   2 (65s ago)   72s
-systems-kafka-cluster-kafka-1                            1/1     Running   2 (65s ago)   72s
-systems-kafka-cluster-kafka-2                            1/1     Running   2 (65s ago)   72s
+systems-kafka-cluster-kafka-0                            2/2     Running   2 (65s ago)   72s
+systems-kafka-cluster-kafka-1                            2/2     Running   2 (65s ago)   72s
+systems-kafka-cluster-kafka-2                            2/2     Running   2 (65s ago)   72s
 systems-kafka-cluster-zookeeper-0                        1/1     Running   0             2m9s
 systems-kafka-cluster-zookeeper-1                        1/1     Running   0             2m9s
 systems-kafka-cluster-zookeeper-2                        1/1     Running   0             2m9s

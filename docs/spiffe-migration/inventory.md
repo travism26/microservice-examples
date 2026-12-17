@@ -649,7 +649,7 @@ The issuer is Istio 1.31.5 in sidecar mode. Only pods with the label `sidecar.is
 - **Istio and not SPIRE.** With SPIRE alone, user and notifications would load and rotate certificates in code. Redis can match a certificate to a user only by its common name, and a SPIFFE ID is in the URI SAN.
 - **Versions.** Istio 1.31 needs Kubernetes 1.32 or later. Istio 1.32 needs 1.33, where Strimzi 0.44.0 needs a [workaround](https://github.com/strimzi/strimzi-kafka-operator/issues/11386).
 
-`infra/istio/` is not part of this. It holds a gateway, a virtual service, and an exported Istio 1.23.0 injector template, and no documented command applies them.
+An older `infra/istio/` folder held a gateway, a virtual service, and an exported Istio 1.23.0 injector template. No documented command applied them, and its virtual service had the same name as the one in `infra/k8s/ingress-srv.yaml`. The folder is deleted.
 
 ## Map from check output to rows
 
@@ -675,7 +675,6 @@ F8  auth/src/test/setup.ts:43
 F3  auth/src/test/setup.ts:73
 F8  common/src/middlewares/current-user.ts:36
 F8  common/test/current-user.test.js:20
-F1  infra/istio/injector-configmap.yaml:434,436,439,443,446,450,462,519,536,539,541,552,554,556,557,558,726,728,731,735,738,746,787,799,802,804,807,808,809,1065,1068,1072,1075,1083,1116,1120,1158,1170,1173,1175,1184,1185,1186,1418,1419,1425,1454,1461,1462,1463,1742,1744,1747,1751,1754,1762,1797,1806,1807,1808,1872,1934
 S1  infra/k8s/auth-depl.yaml:27,29,31
 F8  infra/k8s/auth-depl.yaml:32,36
 S6  infra/k8s/grafana-depl.yaml:44,46-47,49,51-52
@@ -700,7 +699,7 @@ F8  user/src/test/setup.ts:39
 
 | ID | What matched | Why it is not an inventory item |
 |---|---|---|
-| F1 | Istio injector template | Istio's own identity mounts, projected tokens, and optional pull secrets. The template defines no application secret. |
+| F1 | Istio injector template | **Fixed.** `infra/istio/` is deleted. The template held Istio's own identity mounts, projected tokens, and optional pull secrets, and no application secret. |
 | F2 | `password` in auth models and `password.ts` | Types and parameters for a person's password. The stored value is a salted scrypt hash. |
 | F3 | `password` in auth tests and the `curl` example | Sample sign-up data. Tests use an in-memory Mongo. |
 | F4 | Traefik chart defaults | Empty or commented-out fields from the vendor's `values.yaml` |
